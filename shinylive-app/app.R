@@ -391,7 +391,12 @@ build_km_figure <- function(fit, variable) {
     ggplot2::theme_minimal(base_size = 11) +
     ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"),
       legend.position = "bottom")
-  km_add_risk_table(plot, fit, variable)
+  title <- qs_plot_label(plot, "title")
+  subtitle <- qs_plot_label(plot, "subtitle")
+  result <- km_add_risk_table(plot + ggplot2::labs(title = NULL, subtitle = NULL), fit, variable)
+  attr(result, "qs_title") <- title
+  attr(result, "qs_subtitle") <- subtitle
+  result
 }
 
 #' Colourblind-safe categorical palette (Okabe-Ito order) for stratified plots
@@ -643,6 +648,38 @@ publication_csv <- function(df) {
   paste0(paste(out, collapse = "\r\n"), "\r\n")
 }
 
+# Keep a single figure title, below every part of the drawing (including
+# numbers at risk). Reports add their own native, numbered caption instead.
+qs_plot_label <- function(plot, label) {
+  value <- if (inherits(plot, "ggplot")) plot$labels[[label]] else attr(plot, paste0("qs_", label))
+  if (is.null(value)) "" else paste(as.character(value), collapse = " ")
+}
+
+qs_plot_caption <- function(plot, include_title = TRUE) {
+  title <- qs_plot_label(plot, "title")
+  subtitle <- qs_plot_label(plot, "subtitle")
+  body <- if (inherits(plot, "ggplot")) {
+    ggplot2::ggplotGrob(plot + ggplot2::labs(title = NULL, subtitle = NULL))
+  } else plot
+  if (!include_title || !inherits(body, "gtable")) return(body)
+  captions <- list()
+  if (nzchar(title)) captions <- c(captions,
+    list(list(text = paste(strwrap(title, width = 60), collapse = "\n"),
+              size = 10, face = "bold")))
+  if (nzchar(subtitle)) captions <- c(captions,
+    list(list(text = paste(strwrap(subtitle, width = 82), collapse = "\n"),
+              size = 8.5, face = "plain")))
+  for (i in seq_along(captions)) {
+    c <- captions[[i]]
+    label <- grid::textGrob(c$text, x = grid::unit(10, "pt"), just = "left",
+      gp = grid::gpar(fontsize = c$size, fontface = c$face, col = "#20242b"))
+    body <- gtable::gtable_add_rows(body, grid::grobHeight(label) + grid::unit(7, "pt"))
+    body <- gtable::gtable_add_grob(body, label, t = nrow(body), l = 1L,
+      r = ncol(body), name = paste0("qs-bottom-caption-", i), clip = "on")
+  }
+  body
+}
+
 publication_plot_height <- function(plot) {
   if (inherits(plot, "gtable")) return(5.625)
   h <- attr(plot, "qs_plot_height")
@@ -652,17 +689,15 @@ publication_plot_height <- function(plot) {
 
 # Raster exports are drawn on a physical 6-inch device at 600 dpi, never
 # enlarged from the preview bitmap. Receivers place at the same print size.
-publication_png <- function(plot) {
+publication_png <- function(plot, include_title = TRUE) {
   path <- tempfile(fileext = ".png")
   on.exit(unlink(path), add = TRUE)
   grDevices::png(path, width = 6, height = publication_plot_height(plot),
                  units = "in", res = 600, bg = "white")
   dev <- grDevices::dev.cur()
   on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
-  if (inherits(plot, "ggplot")) print(plot) else {
-    grid::grid.newpage()
-    grid::grid.draw(plot)
-  }
+  grid::grid.newpage()
+  grid::grid.draw(qs_plot_caption(plot, include_title))
   grDevices::dev.off(dev)
   readBin(path, "raw", n = file.info(path)$size)
 }
@@ -673,7 +708,8 @@ publication_vector_pdf <- function(plot) {
   grDevices::pdf(path, width = 6, height = publication_plot_height(plot), useDingbats = FALSE)
   dev <- grDevices::dev.cur()
   on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
-  if (inherits(plot, "ggplot")) print(plot) else grid::grid.draw(plot)
+  grid::grid.newpage()
+  grid::grid.draw(qs_plot_caption(plot))
   grDevices::dev.off(dev)
   readBin(path, "raw", n = file.info(path)$size)
 }
@@ -2387,7 +2423,11 @@ model_server <- function(id, shared) {
     })
 
     output$forest_plot <- renderPlot({
-      diagnostics_forest_plot()
+      p <- diagnostics_forest_plot()
+      if (!is.null(p)) {
+        grid::grid.newpage()
+        grid::grid.draw(qs_plot_caption(p))
+      }
     })
 
     # Store diagnostics forest plot info for reports
@@ -2689,7 +2729,7 @@ model_server <- function(id, shared) {
     # Stacked composite of all plots — for on-screen display and the
     # download/copy-plot buttons only (reports embed figures individually)
     current_plot <- reactive({
-      plot_list <- current_plot_list()
+      plot_list <- lapply(current_plot_list(), qs_plot_caption)
       if (length(plot_list) == 0) return(NULL)
       if (length(plot_list) == 1) return(plot_list[[1]])
       tryCatch({
@@ -2846,13 +2886,9 @@ model_server <- function(id, shared) {
       tryCatch({
         tmp <- tempfile(fileext = ".png")
         grDevices::png(tmp, width = 800, height = height, res = 120)
-        if (inherits(p, "ggplot")) {
-          print(p)
-        } else {
-          # gridExtra output — must use grid.newpage + grid.draw
-          grid::grid.newpage()
-          grid::grid.draw(p)
-        }
+        # The Results tab supplies its numbered caption below the image.
+        grid::grid.newpage()
+        grid::grid.draw(qs_plot_caption(p, include_title = FALSE))
         grDevices::dev.off()
         raw <- readBin(tmp, "raw", file.info(tmp)$size)
         unlink(tmp)
@@ -2877,8 +2913,8 @@ model_server <- function(id, shared) {
       plots <- current_plot_list()
       if (!length(plots)) return(NULL)
       labels <- vapply(seq_along(plots), function(i) {
-        title <- tryCatch(plots[[i]]$labels$title, error = function(e) NULL)
-        paste0(i, if (is.character(title) && length(title) == 1L) paste0(": ", title) else ": Figure")
+        title <- qs_plot_label(plots[[i]], "title")
+        paste0(i, if (nzchar(title)) paste0(": ", title) else ": Figure")
       }, character(1))
       selectInput(ns("vector_figure"), "Figure to export:", setNames(seq_along(plots), labels))
     })
@@ -2916,7 +2952,10 @@ model_server <- function(id, shared) {
     observeEvent(input$copy_plot, emit_raster("copyPlotToClipboard"))
     shared$publication_images <- function() {
       lapply(current_plot_list(), function(plot)
-        paste0("data:image/png;base64,", b64encode_raw(publication_png(plot))))
+        structure(paste0("data:image/png;base64,",
+                         b64encode_raw(publication_png(plot, include_title = FALSE))),
+                  qs_title = qs_plot_label(plot, "title"),
+                  qs_subtitle = qs_plot_label(plot, "subtitle")))
     }
 
     # Store per-figure base64 images for reports — re-generate once whenever
@@ -3236,9 +3275,9 @@ results_server <- function(id, shared) {
           pd <- if (!is.null(plots_desc) && length(plots_desc) >= i) plots_desc[[i]] else NULL
           plot_title <- if (!is.null(pd) && !is.null(pd$title)) pd$title else "Model plot"
           items <- c(items, list(
-            h5(paste0("Figure ", fig_num, ": ", plot_title)),
             tags$img(src = b64_list[[i]],
                      style = "max-width:100%; height:auto; border:1px solid #ddd; margin-bottom:10px;"),
+            h5(paste0("Figure ", fig_num, ": ", plot_title)),
             if (!is.null(pd) && !is.null(pd$description))
               p(style = "color:#666; font-size:0.9em;", pd$description),
             hr()
@@ -3789,6 +3828,14 @@ results_server <- function(id, shared) {
       paste(parts, collapse = " ")
     }
 
+    figure_contents <- function(img, pd) {
+      title <- qs_plot_label(img, "title")
+      if (!nzchar(title)) title <- if (!is.null(pd$title)) pd$title else "Model plot"
+      subtitle <- qs_plot_label(img, "subtitle")
+      notes <- c(subtitle, pd$description)
+      list(title = title, caption = paste(notes[nzchar(notes)], collapse = ". "))
+    }
+
     generate_html_report <- function(include_figures = TRUE, publication_figures = NULL) {
       # Table 1's rendered HTML already includes its title and footnote.
       table1_html <- ""
@@ -3907,15 +3954,13 @@ results_server <- function(id, shared) {
 
       fig_block <- function(fig_num, title, img_src, desc, alt) {
         paste0(
-          # Each figure starts on its own page: an explicit break is the one
-          # pagination mechanism html2pdf handles reliably, and a 500px figure
-          # always fits within a fresh A4 page.
+          # Mark the figure for the Word converter to keep image and notes together.
           '<div class="qs-report-figure" style="page-break-before: always; break-before: page; ',
           'page-break-inside: avoid; break-inside: avoid;">',
-          '<p><strong>Figure ', fig_num, ': ', htmltools::htmlEscape(title), '</strong></p>',
           '<img src="', img_src, '" ',
           'style="max-width:100%; height:auto; border:1px solid #ddd; margin:10px 0;" ',
           'alt="', htmltools::htmlEscape(alt), '" />',
+          '<p><strong>Figure ', fig_num, ': ', htmltools::htmlEscape(title), '</strong></p>',
           if (!is.null(desc) && nchar(desc) > 0) {
             paste0('<p style="font-size:0.9em; color:#666;">',
                    htmltools::htmlEscape(desc), '</p>')
@@ -3928,12 +3973,9 @@ results_server <- function(id, shared) {
         for (i in seq_along(b64_list)) {
           fig_num <- fig_num + 1
           pd <- if (!is.null(shared$plots) && length(shared$plots) >= i) shared$plots[[i]] else NULL
+          fig <- figure_contents(b64_list[[i]], pd)
           html <- paste0(html, fig_block(
-            fig_num,
-            if (!is.null(pd) && !is.null(pd$title)) pd$title else "Model plot",
-            b64_list[[i]],
-            if (!is.null(pd)) pd$description else NULL,
-            "Model plot"))
+            fig_num, fig$title, b64_list[[i]], fig$caption, fig$title))
         }
       }
 
@@ -4088,11 +4130,8 @@ results_server <- function(id, shared) {
           pd <- if (!is.null(shared$plots) && length(shared$plots) >= i) {
             shared$plots[[i]]
           } else NULL
-          figs[[length(figs) + 1]] <- list(
-            title = if (!is.null(pd) && !is.null(pd$title)) pd$title else "Model plot",
-            caption = if (!is.null(pd) && !is.null(pd$description)) pd$description else "",
-            img = b64l[[i]]
-          )
+          fig <- figure_contents(b64l[[i]], pd)
+          figs[[length(figs) + 1]] <- c(fig, list(img = as.character(b64l[[i]])))
         }
       }
       session$sendCustomMessage("downloadPDF",
@@ -4368,16 +4407,20 @@ ui <- fluidPage(
         figs.forEach((fig,i)=>{
           if(!fig || !fig.img)return;
           page();
-          paragraphs('Figure '+(i+1)+': '+(fig.title||''),13,true,15);
+          const title='Figure '+(i+1)+': '+(fig.title||'');
           const png=pdf.getImageProperties(fig.img);
+          const cap=clean(fig.caption), gap=5;
+          face(13,true);
+          const titleHeight=lines(title,WIDTH).length*13*0.46+2;
           face(10,false);
-          const cap=clean(fig.caption);
-          const reserve=cap ? Math.min(lines(cap,WIDTH).length*4.6+7,70) : 0;
-          const scale=Math.min(152.4/png.width,152.4/png.height,(BOTTOM-y-reserve-4)/png.height);
-          if(!(scale>0))throw Error('Figure does not fit the report page');
+          const captionHeight=cap ? lines(cap,WIDTH).length*10*0.46+2 : 0;
+          const reserve=titleHeight+captionHeight+gap+1;
+          const scale=Math.min(152.4/png.width,152.4/png.height,(BOTTOM-y-reserve)/png.height);
+          if(!(scale>0))throw Error('Figure title and caption do not fit the report page');
           const w=png.width*scale,h=png.height*scale;
           pdf.addImage(fig.img,'PNG',M+(WIDTH-w)/2,y,w,h);
-          y+=h+5;
+          y+=h+gap;
+          paragraphs(title,13,true,captionHeight);
           paragraphs(cap);
         });
         for(let i=1;i<=pdf.getNumberOfPages();i++){
@@ -4448,8 +4491,8 @@ ui <- fluidPage(
           if (node.classList && node.classList.contains('qs-report-figure')) {
             const pic = node.querySelector('img');
             const notes = Array.from(node.querySelectorAll('p'));
-            return (notes.length ? p(notes[0].textContent.trim(),true,!!pic) : '') +
-              (pic ? image(pic,notes.length>1) : '') +
+            return (pic ? image(pic,notes.length>0) : '') +
+              (notes.length ? p(notes[0].textContent.trim(),true,notes.length>1) : '') +
               notes.slice(1).map((caption,i) => p(caption.textContent.trim(),false,i<notes.length-2)).join('');
           }
           if (tag === 'TABLE') {

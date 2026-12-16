@@ -28,7 +28,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
       const text='<h1>Statistical Report &amp; café</h1><h2>Table 1</h2>'+table+
         '<p>Final Table 1 footnote: denominators exclude missing responses.</p>';
       const pdf=await window.qsBuildReportPDF({content:text,figures:[{title:'Aspect ratio example',caption:'Figure caption with 95% CI.',img}]});
-      const result=window.qsBuildDocx(text+'<div class="qs-report-figure"><p>Figure title</p><img src="'+img+'"><p>Figure caption</p></div>');
+      const result=window.qsBuildDocx(text+'<div class="qs-report-figure"><img src="'+img+'"><p>Figure title</p><p>Figure caption</p></div>');
       return [Array.from(new Uint8Array(pdf.output('arraybuffer'))),Array.from(new Uint8Array(await result.arrayBuffer()))];
     });
     for(const [i,ext] of ['pdf','docx'].entries())fs.writeFileSync(path.join(dest,'report.'+ext),Buffer.from(bytes[i]));

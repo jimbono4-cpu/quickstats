@@ -2,7 +2,7 @@
 src <- parse("shinylive-app/app.R")
 names_to_load <- c("km_parse_times", "km_at_times", "km_strata_choices",
                    "km_risk_times", "km_add_risk_table", "build_km_figure",
-                   "km_report_title", "okabe_ito")
+                   "km_report_title", "okabe_ito", "qs_plot_caption", "qs_plot_label")
 ctx <- new.env()
 for (expr in src) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
@@ -46,13 +46,13 @@ with(ctx, {
       c(own, unlist(lapply(g$grobs, extract_labels)),
         unlist(lapply(g$children, extract_labels)))
     }
-    labels <- extract_labels(figure)
+    labels <- extract_labels(qs_plot_caption(figure))
     stopifnot("Number at risk" %in% labels, any(grepl("Unadjusted", labels)))
     if (nzchar(spec[[2]])) stopifnot("A.1" %in% labels, "B" %in% labels)
     png <- tempfile(fileext = ".png")
     grDevices::png(png, width = 800, height = 750, res = 120)
     grid::grid.newpage()
-    grid::grid.draw(figure)
+    grid::grid.draw(qs_plot_caption(figure))
     grDevices::dev.off()
     stopifnot(file.size(png) > 2000)
     unlink(png)
@@ -93,6 +93,8 @@ if (any(nzchar(audit_tools))) local({
     rendered <- system2(audit_tools[["pdftotext"]],
       c("-layout", shQuote(pdf), "-"), stdout = TRUE, stderr = TRUE)
     check_rendered_rows(rendered, "Vector PDF")
+    stopifnot(which(grepl("Kaplan.Meier Survival Curve", rendered))[1] >
+      which(grepl("Number at risk", rendered))[1])
   }
   if (nzchar(audit_tools[["tesseract"]])) {
     # Use the shipped 600 dpi PNG renderer.
@@ -103,7 +105,12 @@ if (any(nzchar(audit_tools))) local({
     writeBin(ctx$publication_png(figure), png)
     rendered <- suppressWarnings(system2(audit_tools[["tesseract"]],
       c(shQuote(png), "stdout", "--psm", "6"), stdout = TRUE, stderr = TRUE))
+    # Tesseract sometimes reads the right edge of a zero at 600 dpi as
+    # a closing parenthesis. The vector test above still checks exact digits.
+    rendered <- gsub("\\b0\\)(?=\\s|$)", "0", rendered, perl = TRUE)
     check_rendered_rows(rendered, "PNG")
+    stopifnot(which(grepl("Kaplan.Meier Survival Curve", rendered))[1] >
+      which(grepl("Number at risk", rendered))[1])
   }
   cat("PASS: exact rendered Kaplan-Meier risk counts and row labels\n")
 }) else message("SKIP: rendered text audit needs pdftotext and/or tesseract")

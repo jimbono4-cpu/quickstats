@@ -23,6 +23,23 @@ for line in images:
     assert fields[0] == "4" and fields[3:5] == ["720", "240"]
     assert fields[12] == fields[13] == "120"  # 6 inch box, preserved aspect ratio.
 
+# Render only the figure page at 72 dpi, so pixels correspond to PDF points.
+# The fixture's solid black plot spans 432 points and is wider than any text.
+ppm = subprocess.check_output(["pdftoppm", "-f", "4", "-l", "4", "-r", "72",
+                               "-singlefile", str(pdf)])
+magic, dimensions, depth, pixels = ppm.split(b"\n", 3)
+w, h = map(int, dimensions.split())
+assert magic == b"P6" and depth == b"255" and len(pixels) == w*h*3
+image_rows = [y for y in range(h)
+              if pixels[y*w*3:(y+1)*w*3].count(b"\x00") >= 380*3]
+assert 140 <= len(image_rows) <= 145
+bbox = ET.fromstring(subprocess.check_output(
+    ["pdftotext", "-f", "4", "-l", "4", "-bbox", str(pdf), "-"]))
+words = bbox.findall(".//{*}word")
+title_y = min(float(x.attrib["yMin"]) for x in words if x.text == "Aspect")
+caption_y = min(float(x.attrib["yMin"]) for x in words if x.text == "caption")
+assert max(image_rows) < title_y < caption_y, (max(image_rows), title_y, caption_y)
+
 with ZipFile(p / "report.docx") as z:
     assert not z.testzip()
     doc = ET.fromstring(z.read("word/document.xml"))
@@ -32,6 +49,9 @@ with ZipFile(p / "report.docx") as z:
     paragraphs = doc.findall(".//w:p", n)
     title = next(x for x in paragraphs if any(t.text == "Figure title" for t in x.findall(".//w:t", n)))
     graphic = next(x for x in paragraphs if x.find(".//w:drawing", n) is not None)
+    caption = next(x for x in paragraphs if any(t.text == "Figure caption" for t in x.findall(".//w:t", n)))
+    assert paragraphs.index(graphic) < paragraphs.index(title) < paragraphs.index(caption)
+    assert caption.find("./w:pPr/w:keepNext", n) is None
     assert title.find("./w:pPr/w:keepNext", n) is not None
     assert graphic.find("./w:pPr/w:keepNext", n) is not None
 print("Searchable PDF pagination, all rows, final footnote, image geometry and Word pagination markup passed.")

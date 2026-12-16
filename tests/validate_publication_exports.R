@@ -3,7 +3,7 @@ args <- commandArgs(TRUE)
 expressions <- parse("shinylive-app/app.R")
 for (expr in expressions) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
-      as.character(expr[[2]]) %in% c("publication_csv", "publication_plot_height", "publication_vector_pdf", "publication_png", "build_forest_plot", "qs_plot_number")) eval(expr)
+      as.character(expr[[2]]) %in% c("publication_csv", "publication_plot_height", "publication_vector_pdf", "publication_png", "build_forest_plot", "qs_plot_number", "qs_plot_caption", "qs_plot_label")) eval(expr)
 }
 dataset <- data.frame(term = c('Control "standard"', "=1+1", "ü", NA),
                       estimate = c(-0.23456789, 0.1, 0.2, NA))

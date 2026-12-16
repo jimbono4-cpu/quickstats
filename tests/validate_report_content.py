@@ -71,7 +71,9 @@ for txt in (survival_doc, survival_pdf):
     assert 'Survival is not reported beyond observed follow-up in a group.' in ' '.join(txt.split())
 km_table = next(t for t in survival_tables if t and 'At risk' in t[0] and 'Survival' in t[0])
 assert {(r[0], float(r[1])) for r in km_table[1:]} == {(g, t) for g in ('Control', 'Treatment') for t in (6, 12, 24)}
-km_fig = read_pdf(base / 'figure_2.pdf').split('Number at risk', 1)[1]
+km_document = read_pdf(base / 'figure_2.pdf')
+assert re.search(r"Kaplan.Meier Survival Curve", km_document).start() > km_document.index("Number at risk")
+km_fig = km_document.split('Number at risk', 1)[1]
 for arm in ('Control', 'Treatment'):
     assert re.search(rf'\b{arm}\b\s+\d+\s+\d+', km_fig), f'No visible {arm} risk counts'
 print('PASS report content: current fit, no default IDs, complete risk-difference row, requested survival values and displayed KM counts')
@@ -98,6 +100,15 @@ for kind in ("forest", "km", "roc", "box", "scatter"):
 for folder in (base, binary):
     with ZipFile(folder / "analysis_report.docx") as archive:
         word = ET.fromstring(archive.read("word/document.xml"))
+        body = word.find('w:body', NS)
+        figure_events = []
+        for child in body:
+            if child.find('.//w:drawing', NS) is not None:
+                figure_events.append("image")
+            words = ' '.join(t.text or '' for t in child.findall('.//w:t', NS))
+            if re.match(r'^Figure \d+:', words):
+                figure_events.append("title")
+        assert figure_events and figure_events == ["image", "title"] * (len(figure_events) // 2), figure_events
         layout = word.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent")
         pngs = [n for n in archive.namelist() if n.startswith("word/media/") and n.endswith(".png")]
         assert len(pngs) == len(layout) > 0, (folder, pngs, layout)
