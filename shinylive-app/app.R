@@ -502,6 +502,14 @@ upload_server <- function(id, shared) {
         return()
       }
       shared$data <- result$data
+      shared$data_epoch <- isolate(shared$data_epoch) + 1L
+      shared$restore_spec <- NULL
+      shared$model_result <- NULL
+      shared$model_result_html <- NULL
+      shared$table1 <- NULL
+      shared$table1_html <- NULL
+      shared$plots <- NULL
+      shared$plot_base64_list <- NULL
       shared$data_name <- input$file$name
       shared$file_ext <- tolower(tools::file_ext(input$file$name))
       shared$var_types <- classify_variables(result$data)
@@ -515,6 +523,14 @@ upload_server <- function(id, shared) {
       d <- mtcars
       d$car_name <- rownames(mtcars)
       shared$data <- d
+      shared$data_epoch <- isolate(shared$data_epoch) + 1L
+      shared$restore_spec <- NULL
+      shared$model_result <- NULL
+      shared$model_result_html <- NULL
+      shared$table1 <- NULL
+      shared$table1_html <- NULL
+      shared$plots <- NULL
+      shared$plot_base64_list <- NULL
       shared$data_name <- "mtcars (example)"
       shared$var_types <- classify_variables(d)
       showNotification("Loaded mtcars example data (32 rows x 12 columns)", type = "message")
@@ -523,6 +539,14 @@ upload_server <- function(id, shared) {
     observeEvent(input$use_trial, {
       d <- make_trial_example()
       shared$data <- d
+      shared$data_epoch <- isolate(shared$data_epoch) + 1L
+      shared$restore_spec <- NULL
+      shared$model_result <- NULL
+      shared$model_result_html <- NULL
+      shared$table1 <- NULL
+      shared$table1_html <- NULL
+      shared$plots <- NULL
+      shared$plot_base64_list <- NULL
       shared$data_name <- "clinical_trial_example (synthetic)"
       shared$var_types <- classify_variables(d)
       showNotification(
@@ -1103,6 +1127,203 @@ table1_server <- function(id, shared) {
 # MODULE: Step 4 — Regression Models
 # =============================================================================
 
+# An immutable model specification and a single fitting path used by the UI and replay.
+qs_levels <- function(x) {
+  if (is.factor(x)) return(levels(droplevels(x)))
+  sort(unique(as.character(x[!is.na(x)])))
+}
+
+qs_var <- function(x) {
+  if (length(x) != 1L || !is.character(x) || is.na(x) || !nzchar(x) ||
+      grepl("[`\\\r\n]", x)) stop("Unsupported or missing variable name.")
+  if (identical(make.names(x), x)) x else paste0("`", x, "`")
+}
+
+qs_survival_time <- function(x) {
+  if (is.factor(x) || is.character(x)) {
+    num <- suppressWarnings(as.numeric(as.character(x)))
+    if (any(!is.na(x) & is.na(num))) stop("Follow-up time must be numeric.")
+    x <- num
+  }
+  if (!is.numeric(x) || any(!is.finite(x[!is.na(x)]) | x[!is.na(x)] < 0))
+    stop("Follow-up time must be finite and non-negative.")
+  x
+}
+
+qs_population <- function(df, ids, eligible, used, vars, group, event, cluster) {
+  strata <- if (length(group) && nzchar(group) && group %in% names(df)) {
+    v <- as.character(df[[group]])
+    # Encode missingness separately from any actual group label.
+    split(ids, factor(match(v, unique(v)), levels = seq_along(unique(v))))
+  } else list(ids)
+  n <- function(ind, lev) sum(ind %in% lev)
+  counts <- do.call(rbind, lapply(strata, function(i) {
+    ok <- intersect(i, used)
+    label <- if (length(group) && nzchar(group) && group %in% names(df)) {
+      v <- as.character(df[[group]][i[1]])
+      ifelse(is.na(v), "(group missing)", v)
+    } else "All rows"
+    data.frame(Group = label, Input = length(i), Eligible = n(i, eligible),
+               Analysed = length(ok),
+               Events = if (is.null(event)) NA_integer_ else sum(event[ok] == 1, na.rm = TRUE),
+               Clusters = if (!length(cluster) || !nzchar(cluster)) NA_integer_ else length(unique(df[[cluster]][ok])),
+               check.names = FALSE)
+  }))
+  reasons <- vapply(vars, function(v) sum(is.na(df[[v]][eligible])), integer(1))
+  list(groups = counts, n_input = length(ids), n_eligible = length(eligible),
+       n_used = length(used), n_excluded = length(ids) - length(eligible),
+       n_complete = sum(stats::complete.cases(df[eligible, vars, drop = FALSE])),
+       missing = data.frame(Variable = names(reasons), Rows = unname(reasons)))
+}
+
+qs_fit_spec <- function(data, spec, restriction = NULL) {
+  df <- as.data.frame(data)
+  ids <- seq_len(nrow(df))
+  rownames(df) <- as.character(ids)
+  if (!is.null(spec$var_types)) df <- prepare_model_data(df, spec$var_types)
+  typ <- spec$model_type
+  out <- spec$outcome
+  preds <- unique(spec$predictors)
+  preds <- setdiff(preds, out)
+  active <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
+  if (!length(preds) || !active(out)) stop("Select an outcome and at least one predictor.")
+  fml <- stats::as.formula(paste(qs_var(out), "~", paste(vapply(preds, qs_var, ""), collapse = " + ")))
+  time <- if (identical(typ, "cox")) spec$time_var else ""
+  rand <- if (identical(typ, "lmer")) spec$random_var else ""
+  off <- if (typ %in% c("poisson", "negbin")) spec$offset_var else ""
+  cl <- if (isTRUE(spec$robust_se) && typ %in% c("lm","glm","poisson","negbin","riskratio")) spec$cluster_var else ""
+  if (identical(typ,"cox") && (!active(time) || time == out)) stop("Select a follow-up time distinct from the event.")
+  if (identical(typ,"lmer") && (!active(rand) || rand == out)) stop("Select a grouping variable distinct from the outcome.")
+  if (active(off) && (off %in% c(out,preds))) stop("Exposure time must be distinct from the outcome and predictors.")
+  if (active(cl) && cl == out) stop("The cluster must be distinct from the outcome.")
+  vars <- unique(c(out, preds, Filter(active, c(time, rand, off, cl))))
+  if (!all(vars %in% names(df))) stop("One or more analysis variables are absent from the data.")
+  mixed <- FALSE
+  if (identical(typ, "lmer")) {
+    vals <- na.omit(df[[out]])
+    mixed <- is.logical(vals) || is.numeric(vals) && length(vals) && all(vals %in% c(0,1)) ||
+      (is.factor(vals) || is.character(vals)) && length(unique(vals)) == 2L
+  }
+  event <- NULL
+  event_label <- NULL
+  if (typ %in% c("glm","cox","riskratio") || mixed) {
+    levels <- qs_levels(df[[out]])
+    if (length(levels) != 2L) stop("The outcome must have exactly two observed levels.")
+    event_label <- if (active(spec$event)) spec$event else to_binary01(df[[out]])$event_label
+    if (!length(event_label) || !event_label %in% levels) stop("Select which outcome level is the event.")
+    event <- as.integer(as.character(df[[out]]) == event_label)
+    df[[out]] <- event
+  }
+  if (typ %in% c("poisson","negbin")) {
+    counts <- to_count(df[[out]])
+    if (is.null(counts)) stop("Count outcomes must be non-negative whole numbers.")
+    df[[out]] <- counts
+  }
+  if (active(time)) df[[time]] <- qs_survival_time(df[[time]])
+  if (active(off)) {
+    t <- df[[off]]
+    if (is.factor(t) || is.character(t)) {
+      v <- suppressWarnings(as.numeric(as.character(t)))
+      if (any(!is.na(t) & is.na(v))) stop("Exposure time must be numeric.")
+      t <- v
+    }
+    if (!is.numeric(t) || any(!is.finite(t[!is.na(t)]) | t[!is.na(t)] <= 0))
+      stop("Exposure time must be finite and strictly positive.")
+    df[[off]] <- t
+    fml <- stats::update(fml, paste(". ~ . + offset(log(", qs_var(off), "))"))
+  }
+  eligible <- ids
+  if (active(spec$filters$variable)) {
+    v <- spec$filters$variable
+    if (!v %in% names(data) || !length(spec$filters$levels)) stop("Select the eligible levels.")
+    eligible <- ids[!is.na(data[[v]]) & as.character(data[[v]]) %in% spec$filters$levels]
+  }
+  used <- eligible[stats::complete.cases(df[eligible, vars, drop = FALSE])]
+  if (!is.null(restriction)) used <- intersect(used, restriction)
+  if (!length(used)) stop("No eligible complete rows remain for this model.")
+  d <- droplevels(df[used,,drop=FALSE])
+  for (v in preds) {
+    if (is.character(d[[v]]) || is.logical(d[[v]])) d[[v]] <- factor(d[[v]])
+    if (is.factor(d[[v]])) {
+      if (nlevels(d[[v]]) < 2L) stop(paste("Predictor has only one level among analysed rows:", v))
+      r <- if (v %in% names(spec$references)) unlist(spec$references[[v]], use.names=FALSE) else ""
+      if (active(r)) {
+        if (!r %in% levels(d[[v]])) stop(paste("Reference level is absent among analysed rows:", v))
+        d[[v]] <- stats::relevel(d[[v]], ref = r)
+      }
+    }
+  }
+  if (!is.null(event) && length(unique(d[[out]])) != 2L) stop("Both event levels must be present among analysed rows.")
+  mod <- switch(typ,
+    lm = stats::lm(fml, data=d, na.action=stats::na.fail),
+    glm = stats::glm(fml, data=d, family=stats::binomial(), na.action=stats::na.fail),
+    poisson = stats::glm(fml,data=d,family=stats::poisson(),na.action=stats::na.fail),
+    riskratio = stats::glm(fml,data=d,family=stats::poisson(),na.action=stats::na.fail),
+    negbin = MASS::glm.nb(fml,data=d,na.action=stats::na.fail),
+    cox = {
+      sf <- stats::as.formula(paste0("survival::Surv(",qs_var(time),",",qs_var(out),") ~ ",
+                                    paste(vapply(preds,qs_var,""),collapse=" + ")))
+      survival::coxph(sf,data=d,na.action=stats::na.fail,model=TRUE)
+    },
+    lmer = if (mixed) {
+      mf <- stats::update(fml,paste(". ~ . + (1 |", qs_var(rand), ")"))
+      lme4::glmer(mf,data=d,family=stats::binomial(),na.action=stats::na.fail)
+    } else nlme::lme(fixed=fml,random=stats::as.formula(paste("~ 1 |",qs_var(rand))),
+                      data=d,na.action=stats::na.fail),
+    stop("Unknown model type.")
+  )
+  cluster <- if (active(cl)) d[[cl]] else NULL
+  if (!is.null(cluster) && length(unique(cluster)) < 2) stop("Cluster-robust inference needs at least two clusters.")
+  robust <- NULL
+  if (typ == "riskratio" || !is.null(cluster)) {
+    if (anyNA(stats::coef(mod))) stop("Some coefficients cannot be estimated; simplify the model before using robust inference.")
+    cov <- if (typ=="riskratio") qs_rr_vcov(mod, cluster) else sandwich::vcovCL(mod,cluster=cluster)
+    robust <- lmtest::coeftest(mod, vcov.=cov)
+  }
+  pop <- qs_population(df, ids, eligible, used, vars, spec$population_group, event,
+                       if (active(cl)) cl else if (active(rand)) rand else "")
+  list(fit=mod, df=d, used=used, eligible=eligible, robust=robust,
+       event_label=event_label, binary_mixed=mixed, cluster=cluster, population=pop)
+}
+
+qs_tidy_fit <- function(result, type) {
+  m <- result$fit
+  if (type == "lmer") {
+    s <- if (inherits(m,"lme")) summary(m)$tTable else summary(m)$coefficients
+    t <- data.frame(term=rownames(s), estimate=s[,1], std.error=s[,2],
+                    statistic=s[,if (inherits(m,"lme")) 4 else 3],
+                    p.value=s[,ncol(s)], row.names=NULL)
+    t$conf.low <- t$estimate-1.96*t$std.error
+    t$conf.high <- t$estimate+1.96*t$std.error
+  } else t <- broom::tidy(m,conf.int=TRUE)
+  if (!is.null(result$robust)) {
+    r <- result$robust[match(t$term, rownames(result$robust)),,drop=FALSE]
+    t$estimate <- r[,1]; t$std.error <- r[,2]; t$statistic <- r[,3]; t$p.value <- r[,4]
+    crit <- if (inherits(m,"lm") && !inherits(m,"glm")) stats::qt(.975,stats::df.residual(m)) else stats::qnorm(.975)
+    t$conf.low <- t$estimate-crit*t$std.error
+    t$conf.high <- t$estimate+crit*t$std.error
+  }
+  if (is_exp_model(type) || type=="riskratio" || result$binary_mixed) {
+    t$OR_HR <- round(exp(t$estimate),3)
+    t$ci_lower <- round(exp(t$conf.low),3)
+    t$ci_upper <- round(exp(t$conf.high),3)
+  }
+  t
+}
+
+qs_fit_paired <- function(data,left_spec,right_spec) {
+  if (!identical(left_spec$outcome,right_spec$outcome) ||
+      !identical(left_spec$model_type,right_spec$model_type) ||
+      !identical(left_spec$event,right_spec$event) ||
+      !identical(left_spec$time_var,right_spec$time_var))
+    stop("Common-sample comparison requires the same outcome, model family, event and follow-up definition.")
+  l <- qs_fit_spec(data,left_spec)
+  r <- qs_fit_spec(data,right_spec)
+  rows <- intersect(l$used,r$used)
+  if (!length(rows)) stop("The models have no eligible complete rows in common.")
+  list(left=qs_fit_spec(data,left_spec,restriction=rows),right=qs_fit_spec(data,right_spec,restriction=rows))
+}
+
 model_ui <- function(id) {
   ns <- NS(id)
   tagList(
@@ -1126,6 +1347,13 @@ model_ui <- function(id) {
           )),
           checkboxGroupInput(ns("predictors"), "Predictor variables:", choices = NULL),
           uiOutput(ns("predictor_types_info")),
+           tags$details(tags$summary("Eligibility, event and reference levels"),
+                       uiOutput(ns("population_controls"))),
+           conditionalPanel(
+             condition = paste0("input['", ns("model_type"), "'] == 'poisson' || input['", ns("model_type"), "'] == 'negbin'"),
+             selectInput(ns("offset_var"), "Exposure time (optional offset)", choices=c("Equal exposure / no offset"="")),
+             textInput(ns("offset_unit"), "Exposure time unit", value="", placeholder="e.g. person-years")
+           ),
           hr(),
           conditionalPanel(
             condition = paste0("input['", ns("model_type"), "'] == 'cox'"),
@@ -1143,7 +1371,7 @@ model_ui <- function(id) {
           # Cluster-robust SEs are only implemented for lm/glm — hide otherwise
           conditionalPanel(
             condition = paste0("input['", ns("model_type"), "'] == 'lm' || input['", ns("model_type"), "'] == 'poisson' || ",
-                               "input['", ns("model_type"), "'] == 'glm'"),
+                                "input['", ns("model_type"), "'] == 'glm' || input['", ns("model_type"), "'] == 'riskratio' || input['", ns("model_type"), "'] == 'negbin'"),
             checkboxInput(ns("robust_se"), "Cluster-robust SEs (sandwich)", value = FALSE),
             conditionalPanel(
               condition = paste0("input['", ns("robust_se"), "']"),
@@ -1159,8 +1387,14 @@ model_ui <- function(id) {
         )
       ),
       column(8,
-        tabsetPanel(
-          tabPanel("Results",
+         tabsetPanel(
+           tabPanel("Analysis population",uiOutput(ns("population_table"))),
+           tabPanel("Compare models",
+                    actionButton(ns("pin_model"),"Save current fit"),
+                    actionButton(ns("clear_pin"),"Clear saved fit"),
+                    checkboxInput(ns("common_sample"),"Refit both on the same rows",value=FALSE),
+                   uiOutput(ns("comparison_table"))),
+           tabPanel("Results",
             div(style = "margin-top: 10px;",
               uiOutput(ns("model_results"))
             )
@@ -1199,6 +1433,7 @@ model_server <- function(id, shared) {
       updateSelectInput(session, "outcome", choices = vars)
       updateCheckboxGroupInput(session, "predictors", choices = vars)
       updateSelectInput(session, "time_var", choices = num_vars)
+      updateSelectInput(session, "offset_var", choices=c("Equal exposure / no offset"="",num_vars))
       updateSelectInput(session, "random_var", choices = vars)
       updateSelectInput(session, "cluster_var", choices = vars)
     })
@@ -1226,6 +1461,117 @@ model_server <- function(id, shared) {
     mixed_model_binary <- reactiveVal(FALSE)
     mixed_model_icc <- reactiveVal(NULL)
 
+    output$population_controls <- renderUI({
+      req(shared$data)
+      d <- shared$data
+      vt <- shared$var_types
+      cats <- if (!is.null(vt)) vt$variable[vt$type == "categorical"] else character()
+      cats <- cats[vapply(d[cats], function(x) length(qs_levels(x)) <= 100, logical(1))]
+      tagList(
+        selectInput(ns("eligible_var"), "Eligibility variable (optional)", c("All rows"="", cats), selected=isolate(input$eligible_var)),
+        uiOutput(ns("eligibility_levels_ui")),
+        selectInput(ns("population_group"), "Show sample counts by", c("Overall only"="", cats), selected=isolate(input$population_group)),
+        uiOutput(ns("event_and_references"))
+      )
+    })
+    output$eligibility_levels_ui <- renderUI({
+      req(shared$data, input$eligible_var)
+      lev <- qs_levels(shared$data[[input$eligible_var]])
+      restored <- shared$restore_spec
+      picked <- if (!is.null(restored) && identical(restored$filters$variable,input$eligible_var)) restored$filters$levels else lev
+      selectInput(ns("eligible_levels"), "Eligible levels", lev, multiple=TRUE, selected=picked)
+    })
+    output$event_and_references <- renderUI({
+      req(shared$data, input$outcome)
+      d <- shared$data
+      vt <- shared$var_types
+      preds <- intersect(input$predictors,names(d))
+      refs <- if (is.null(vt)) character() else intersect(preds,vt$variable[vt$type=="categorical"])
+      restored <- shared$restore_spec
+      event <- qs_levels(d[[input$outcome]])
+      e <- if (length(event)==2 && input$model_type %in% c("cox","glm","riskratio","lmer"))
+        selectInput(ns("event_level"), "Event (coded 1)", event,
+                    selected=if (!is.null(restored) && identical(restored$outcome,input$outcome) && length(restored$event) && nzchar(restored$event)) restored$event else event[2])
+      tagList(e, lapply(refs, function(v) {
+        id <- paste0("reference_",match(v,names(d)))
+        lev <- qs_levels(d[[v]])
+        selectInput(ns(id), paste("Reference:",v),c("Data default"="",lev),
+                    selected=if (!is.null(restored) && v %in% names(restored$references)) restored$references[[v]] else isolate(input[[id]]))
+      }))
+    })
+    observeEvent(shared$restore_spec, {
+      spec <- shared$restore_spec
+      req(shared$data,spec)
+      if (!is.null(spec$var_types)) shared$var_types <- spec$var_types
+      updateSelectInput(session,"model_type",selected=spec$model_type)
+      updateSelectInput(session,"outcome",selected=spec$outcome)
+      updateCheckboxGroupInput(session,"predictors",selected=spec$predictors)
+      for (field in c("time_var","random_var","cluster_var","offset_var","risk_exposure","population_group")) {
+        if (length(spec[[field]])) updateSelectInput(session,field,selected=spec[[field]])
+      }
+      updateCheckboxInput(session,"robust_se",value=isTRUE(spec$robust_se))
+      updateSelectInput(session,"eligible_var",selected=spec$filters$variable)
+      updateSelectInput(session,"eligible_levels",selected=spec$filters$levels)
+      updateSelectInput(session,"event_level",selected=spec$event)
+    }, ignoreNULL=TRUE)
+
+    output$population_table <- renderUI({
+      pinfo <- shared$model_result$population
+      if (is.null(pinfo)) return(p("Fit a model to see its analysis population."))
+      group <- pinfo$groups
+      if (all(is.na(group$Events))) group$Events <- NULL
+      if (all(is.na(group$Clusters))) group$Clusters <- NULL
+      tagList(
+        HTML(df_to_html_table(group,title="Analysis population")),
+        p(sprintf("%d input rows; %d outside eligibility; %d eligible but incomplete; %d complete; %d analysed.",
+                  pinfo$n_input,pinfo$n_excluded,pinfo$n_eligible-pinfo$n_complete,pinfo$n_complete,pinfo$n_used)),
+        if (pinfo$n_complete > pinfo$n_used) p(pinfo$n_complete-pinfo$n_used,"complete rows outside the comparison sample."),
+        if (any(pinfo$missing$Rows>0))
+          HTML(df_to_html_table(pinfo$missing[pinfo$missing$Rows>0,,drop=FALSE],
+                               title="Missing among eligible rows",
+                               footnote="Reasons overlap: one row may be counted under several variables.")))
+    })
+    pinned_model <- reactiveVal(NULL)
+    observeEvent(input$pin_model, {
+      req(shared$model_result)
+      pinned_model(shared$model_result)
+      showNotification("Saved the current fit for comparison.",type="message")
+    })
+    observeEvent(input$clear_pin, pinned_model(NULL))
+    observeEvent(shared$data_epoch, {
+      model_fit(NULL); model_tidy(NULL); model_missing_info(NULL); mixed_model_icc(NULL)
+      pinned_model(NULL)
+    },ignoreInit=TRUE)
+    output$comparison_table <- renderUI({
+      pinned <- pinned_model()
+      current <- shared$model_result
+      if (is.null(pinned) || is.null(current)) return(p("Fit a model, save it for comparison, then fit a second model."))
+      same <- input$common_sample %in% TRUE
+      show <- function(res, model) {
+        t <- res$tidy
+        p <- res$population
+        ratio <- "OR_HR" %in% names(t)
+        data.frame(Model=model, Term=t$term, Scale=if (ratio) exp_label(res$type) else "Coefficient",
+                   N=p$n_used, Estimate=if(ratio)t$OR_HR else t$estimate,
+                   Lower=if(ratio)t$ci_lower else t$conf.low,
+                   Upper=if(ratio)t$ci_upper else t$conf.high, check.names=FALSE)
+      }
+      tryCatch({
+        if (same) {
+          fit <- qs_fit_paired(shared$data,pinned$repro_spec,current$repro_spec)
+          pinned$tidy <- qs_tidy_fit(fit$left,pinned$type); pinned$population <- fit$left$population
+          current$tidy <- qs_tidy_fit(fit$right,current$type); current$population <- fit$right$population
+        }
+        a <- show(pinned,"Saved"); b <- show(current,"Current")
+        order <- union(a$Term,b$Term)
+        x <- merge(a[, -1], b[, -1], by="Term", all=TRUE, sort=FALSE, suffixes=c(".saved",".current"))
+        x <- x[match(order,x$Term),,drop=FALSE]
+        tagList(p(if(same) "Both models were refitted on the same eligible complete rows. This preview does not replace either original fit." else
+                       "Models shown as originally fitted. Equal N does not imply identical analysis rows."),
+                HTML(df_to_html_table(x,title="Saved vs current model")))
+      }, error=function(e) p(class="text-danger",conditionMessage(e)))
+    })
+
     observeEvent(input$fit_model, {
       req(shared$data)
       preds <- input$predictors
@@ -1243,163 +1589,38 @@ model_server <- function(id, shared) {
         return()
       }
 
-      # Prepare data: convert detected categoricals to factor
-      df <- shared$data
-      if (!is.null(shared$var_types)) {
-        df <- prepare_model_data(df, shared$var_types)
+      refs <- setNames(lapply(preds,function(v) {
+        x <- input[[paste0("reference_",match(v,names(shared$data)))]]
+        if (is.null(x)) "" else x
+      }),preds)
+      spec <- list(model_type=input$model_type,outcome=outcome,predictors=preds,
+                   var_types=shared$var_types,event=input$event_level,
+                   references=refs,time_var=input$time_var,random_var=input$random_var,
+                   cluster_var=input$cluster_var,robust_se=isTRUE(input$robust_se),
+                   offset_var=input$offset_var,offset_unit=input$offset_unit,
+                   risk_exposure=input$risk_exposure,population_group=input$population_group,
+                   filters=list(variable=input$eligible_var,levels=input$eligible_levels))
+      if (!is.null(input$offset_var) && nzchar(input$offset_var) &&
+          input$model_type %in% c("poisson","negbin") &&
+          (is.null(input$offset_unit) || !nzchar(trimws(input$offset_unit)))) {
+        showNotification("Enter the unit for exposure time, such as person-years.",type="error")
+        return()
       }
-
-      formula_str <- paste(outcome, "~", paste(preds, collapse = " + "))
-
       tryCatch({
-        mod <- switch(input$model_type,
-          "lm" = lm(as.formula(formula_str), data = df),
-          "glm" = {
-            # For logistic: coerce outcome to numeric 0/1, tracking the event level
-            bin <- to_binary01(df[[outcome]])
-            if (is.null(bin)) {
-              stop(paste0("Logistic regression needs a binary outcome, but '",
-                          outcome, "' has more than two distinct values. ",
-                          "Choose a two-level variable, or use linear regression ",
-                          "for a continuous outcome."))
-            }
-            df[[outcome]] <- bin$values
-            showNotification(
-              paste0("Outcome '", outcome, "': level '", bin$event_label,
-                     "' is modelled as the event (coded 1)."),
-              type = "message", duration = 8)
-            glm(as.formula(formula_str), data = df, family = binomial)
-          },
-          "poisson" = {
-            counts <- to_count(df[[outcome]])
-            if (is.null(counts)) {
-              stop(paste0("Poisson regression needs a count outcome (non-negative ",
-                          "whole numbers), but '", outcome, "' is not one. ",
-                          "Choose a count variable, or use linear regression."))
-            }
-            df[[outcome]] <- counts
-            glm(as.formula(formula_str), data = df, family = poisson)
-          },
-          "negbin" = {
-            counts <- to_count(df[[outcome]])
-            if (is.null(counts)) {
-              stop(paste0("Negative binomial regression needs a count outcome ",
-                          "(non-negative whole numbers), but '", outcome, "' is not one. ",
-                          "Choose a count variable, or use linear regression."))
-            }
-            df[[outcome]] <- counts
-            if (!requireNamespace("MASS", quietly = TRUE)) stop("MASS not available")
-            shared$pkgs_used <- union(shared$pkgs_used, "MASS")
-            MASS::glm.nb(as.formula(formula_str), data = df)
-          },
-          "cox" = {
-            req(input$time_var)
-            if (!requireNamespace("survival", quietly = TRUE)) stop("survival not available")
-            # Time variable must be numeric
-            if (is.factor(df[[input$time_var]])) {
-              df[[input$time_var]] <- as.numeric(as.character(df[[input$time_var]]))
-            }
-            if (all(is.na(df[[input$time_var]]))) {
-              stop(paste0("The time variable '", input$time_var,
-                          "' is not numeric. Choose a numeric follow-up time."))
-            }
-            # Event variable: coerce to numeric 0/1, tracking the event level
-            bin <- to_binary01(df[[outcome]])
-            if (is.null(bin)) {
-              stop(paste0("Cox regression needs a binary event variable, but '",
-                          outcome, "' has more than two distinct values. ",
-                          "Choose a two-level event indicator (e.g. died yes/no)."))
-            }
-            df[[outcome]] <- bin$values
-            showNotification(
-              paste0("Event '", outcome, "': level '", bin$event_label,
-                     "' is modelled as the event (coded 1)."),
-              type = "message", duration = 8)
-            surv_formula <- as.formula(paste(
-              "survival::Surv(", input$time_var, ",", outcome, ") ~",
-              paste(preds, collapse = " + ")
-            ))
-            survival::coxph(surv_formula, data = df)
-          },
-          "lmer" = {
-            req(input$random_var)
-            # Auto-detect binary vs continuous outcome
-            outcome_vals <- na.omit(df[[outcome]])
-            is_binary <- is.logical(outcome_vals) ||
-              (is.numeric(outcome_vals) && all(outcome_vals %in% c(0, 1))) ||
-              (is.factor(outcome_vals) && length(levels(outcome_vals)) == 2) ||
-              (is.character(outcome_vals) && length(unique(outcome_vals)) == 2)
-            mixed_model_binary(is_binary)
-            if (is_binary) {
-              # Binary outcome: try lme4::glmer, give clear error if unavailable
-              lme4_ok <- tryCatch({ loadNamespace("lme4"); TRUE }, error = function(e) FALSE)
-              if (!lme4_ok) {
-                for (dep in c("Rcpp", "RcppEigen", "Matrix", "minqa", "nloptr", "reformulas", "lme4")) {
-                  tryCatch(webr::install(dep), error = function(e) NULL)
-                }
-                lme4_ok <- tryCatch({ loadNamespace("lme4"); TRUE }, error = function(e) FALSE)
-              }
-              if (!lme4_ok) {
-                stop("Binary mixed models require lme4 which is not available in this WebR environment. Use a continuous outcome or try logistic regression instead.")
-              }
-              mixed_formula <- as.formula(paste(
-                outcome, "~", paste(preds, collapse = " + "),
-                "+ (1 |", input$random_var, ")"
-              ))
-              if (is.factor(df[[outcome]])) {
-                df[[outcome]] <- as.numeric(df[[outcome]]) - 1
-              } else if (is.character(df[[outcome]])) {
-                df[[outcome]] <- as.numeric(as.factor(df[[outcome]])) - 1
-              }
-              lme4::glmer(mixed_formula, data = df, family = binomial)
-            } else {
-              # Continuous outcome: use nlme::lme (base R — always available)
-              fixed_formula <- as.formula(paste(outcome, "~", paste(preds, collapse = " + ")))
-              random_formula <- as.formula(paste("~ 1 |", input$random_var))
-              nlme::lme(fixed = fixed_formula, random = random_formula,
-                        data = df, na.action = na.omit)
-            }
-          }
-        )
-
-        model_fit(mod)
-
-        # Tidy results
-        if (input$model_type == "lmer") {
-          # Manual extraction of fixed effects (broom.mixed not available in WebR)
-          if (inherits(mod, "lme")) {
-            # nlme::lme output — tTable has: Value, Std.Error, DF, t-value, p-value
-            coef_summary <- summary(mod)$tTable
-            tidy_df <- data.frame(
-              term = rownames(coef_summary),
-              estimate = coef_summary[, "Value"],
-              std.error = coef_summary[, "Std.Error"],
-              statistic = coef_summary[, "t-value"],
-              p.value = coef_summary[, "p-value"],
-              stringsAsFactors = FALSE
-            )
-          } else {
-            # lme4 output (glmer) — coefficients has: Estimate, Std. Error, z/t value
-            coef_summary <- summary(mod)$coefficients
-            stat_col <- if ("z value" %in% colnames(coef_summary)) "z value" else "t value"
-            tidy_df <- data.frame(
-              term = rownames(coef_summary),
-              estimate = coef_summary[, "Estimate"],
-              std.error = coef_summary[, "Std. Error"],
-              statistic = coef_summary[, stat_col],
-              stringsAsFactors = FALSE
-            )
-            if ("Pr(>|z|)" %in% colnames(coef_summary)) {
-              tidy_df$p.value <- coef_summary[, "Pr(>|z|)"]
-            } else {
-              tidy_df$p.value <- 2 * pnorm(abs(tidy_df$statistic), lower.tail = FALSE)
-            }
-          }
-          # Confidence intervals
-          tidy_df$conf.low <- tidy_df$estimate - 1.96 * tidy_df$std.error
-          tidy_df$conf.high <- tidy_df$estimate + 1.96 * tidy_df$std.error
-          rownames(tidy_df) <- NULL
-
+        result <- qs_fit_spec(shared$data,spec)
+        mod <- result$fit
+        df <- result$df
+        tidy_df <- qs_tidy_fit(result,spec$model_type)
+        binary_risks <- if (spec$model_type=="riskratio")
+          qs_binary_risks(mod,df,spec$risk_exposure,cluster=result$cluster)
+        if (!is.null(result$event_label)) spec$event <- result$event_label
+        if (spec$model_type %in% c("lm","glm","poisson","riskratio","negbin","cox"))
+          shared$pkgs_used <- union(shared$pkgs_used,"broom")
+        if (spec$model_type=="negbin") shared$pkgs_used <- union(shared$pkgs_used,"MASS")
+        if (spec$model_type=="cox") shared$pkgs_used <- union(shared$pkgs_used,"survival")
+        if (!is.null(result$robust)) shared$pkgs_used <- union(shared$pkgs_used,c("sandwich","lmtest"))
+        mixed_model_binary(result$binary_mixed)
+        if (spec$model_type=="lmer") {
           # Calculate ICC with 95% CI
           tryCatch({
             if (inherits(mod, "lme")) {
@@ -1436,70 +1657,17 @@ model_server <- function(id, shared) {
           }, error = function(e) {
             mixed_model_icc(NULL)
           })
-        } else {
-          shared$pkgs_used <- union(shared$pkgs_used, "broom")
-          tidy_df <- broom::tidy(mod, conf.int = TRUE)
-          mixed_model_icc(NULL)
-        }
-
-        # Apply robust SEs if requested
-        robust_applied <- FALSE
-        if (isTRUE(input$robust_se) && input$model_type %in% c("lm", "glm", "poisson") &&
-            !is.null(input$cluster_var) && nchar(input$cluster_var) > 0) {
-          if (requireNamespace("sandwich", quietly = TRUE) &&
-              requireNamespace("lmtest", quietly = TRUE)) {
-            robust <- tryCatch({
-              # Align the cluster vector with the rows actually used by the
-              # model (complete-case rows), otherwise vcovCL errors when any
-              # observations were dropped for missing data.
-              used_rows <- match(rownames(model.frame(mod)), rownames(df))
-              cl <- df[[input$cluster_var]][used_rows]
-              if (anyNA(cl)) {
-                stop(paste0("the cluster variable '", input$cluster_var,
-                            "' has missing values for observations used in the model"))
-              }
-              lmtest::coeftest(mod, vcov = sandwich::vcovCL(mod, cluster = cl))
-            }, error = function(e) {
-              showNotification(
-                paste0("Cluster-robust SEs could not be applied (",
-                       conditionMessage(e), "). Conventional SEs are reported."),
-                type = "warning", duration = 10)
-              NULL
-            })
-            if (!is.null(robust)) {
-              tidy_df$estimate <- robust[, 1]
-              tidy_df$std.error <- robust[, 2]
-              tidy_df$statistic <- robust[, 3]
-              tidy_df$p.value <- robust[, 4]
-              tidy_df$conf.low <- tidy_df$estimate - 1.96 * tidy_df$std.error
-              tidy_df$conf.high <- tidy_df$estimate + 1.96 * tidy_df$std.error
-              robust_applied <- TRUE
-            }
-          }
-        }
-
-        # Exponentiate for logistic/Cox/binary mixed model
-        is_exp <- is_exp_model(input$model_type) ||
-                  (input$model_type == "lmer" && mixed_model_binary())
-        if (is_exp) {
-          tidy_df$OR_HR <- round(exp(tidy_df$estimate), 3)
-          tidy_df$ci_lower <- round(exp(tidy_df$conf.low), 3)
-          tidy_df$ci_upper <- round(exp(tidy_df$conf.high), 3)
-        }
-
+        } else mixed_model_icc(NULL)
+        model_fit(mod)
         model_tidy(tidy_df)
-        used_robust <- robust_applied
-        shared$model_result <- list(fit = mod, tidy = tidy_df, type = input$model_type,
-                                    is_binary_mixed = mixed_model_binary(),
-                                    used_robust_se = used_robust)
-
-        # Calculate observations dropped due to missing data
-        n_total <- nrow(df)
-        n_used <- n_obs_used(mod)
-        n_dropped <- n_total - n_used
-        model_missing_info(list(n_total = n_total, n_used = n_used,
-                                n_dropped = n_dropped,
-                                n_events = n_events_of(mod)))
+        shared$model_result <- list(fit=mod,tidy=tidy_df,type=spec$model_type,
+          is_binary_mixed=result$binary_mixed, used_robust_se=!is.null(result$robust),
+          binary_risks=binary_risks, repro_spec=spec, population=result$population)
+        n_total <- result$population$n_eligible
+        n_used <- result$population$n_used
+        n_dropped <- n_total-n_used
+        model_missing_info(list(n_total=n_total,n_used=n_used,n_dropped=n_dropped,
+                                 n_events=n_events_of(mod)))
 
         if (n_dropped > 0) {
           showNotification(
@@ -2575,7 +2743,7 @@ results_server <- function(id, shared) {
             if ("adj.r.squared" %in% names(gl)) stat_parts <- c(stat_parts, paste0("Adj. R-squared = ", round(gl$adj.r.squared, 4)))
             if ("AIC" %in% names(gl)) stat_parts <- c(stat_parts, paste0("AIC = ", round(gl$AIC, 1)))
             if ("BIC" %in% names(gl)) stat_parts <- c(stat_parts, paste0("BIC = ", round(gl$BIC, 1)))
-            if ("nobs" %in% names(gl)) stat_parts <- c(stat_parts, paste0("N = ", gl$nobs))
+            stat_parts <- c(stat_parts,paste0("N = ", n_obs_used(res$fit)))
             if ("concordance" %in% names(gl)) stat_parts <- c(stat_parts, paste0("Concordance = ", round(gl$concordance, 3)))
             fit_stats <- paste(stat_parts, collapse = "; ")
           }, error = function(e) NULL)
@@ -3682,6 +3850,8 @@ server <- function(input, output, session) {
   # Shared state across all modules
   shared <- reactiveValues(
     data = NULL,
+    data_epoch = 0L,
+    restore_spec = NULL,
     data_name = NULL,
     var_types = NULL,
     table1 = NULL,
