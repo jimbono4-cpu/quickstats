@@ -188,6 +188,12 @@ n_events_of <- function(mod) {
   if (inherits(mod, "coxph")) mod$nevent else NULL
 }
 
+#' Report title for an unadjusted Kaplan-Meier curve (one row per subject).
+#' Count the observations in the plotted strata, not in the adjusted Cox fit.
+km_report_title <- function(km_fit, strata_var) {
+  paste0("Kaplan-Meier Survival Curve by ", strata_var, " (N = ", sum(km_fit$n), ")")
+}
+
 #' Colourblind-safe categorical palette (Okabe-Ito order) for stratified plots
 okabe_ito <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7",
                "#E69F00", "#56B4E9", "#F0E442", "#999999")
@@ -2068,7 +2074,7 @@ model_server <- function(id, shared) {
                 ggplot2::scale_color_manual(values = rep(okabe_ito,
                                                          length.out = n_strata)) +
                 ggplot2::labs(
-                  title = paste0("Kaplan-Meier Survival Curve by ", km_var, " (N = ", n_analytical, ")"),
+                  title = km_report_title(km_fit, km_var),
                   subtitle = if (n_strata <= 2) "Dashed lines: 95% confidence bands" else NULL,
                   x = "Time", y = "Survival Probability",
                   color = km_var, fill = km_var) +

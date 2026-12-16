@@ -225,6 +225,47 @@ record("trial-example treatment HR 95% CI covers truth 0.670",
        ci[1] <= exp(-0.4) && exp(-0.4) <= ci[2],
        sprintf("CI [%.3f, %.3f]", ci[1], ci[2]))
 
+# The survival report must use the plotted population, not the Cox fit's.
+km_fixture <- read.csv(text = "time,event,arm,marker
+1,1,A,
+2,1,B,
+3,0,A,10
+4,1,B,6
+5,1,A,2
+6,0,B,9
+7,1,A,5
+8,1,B,1
+9,0,A,8
+10,1,B,4
+11,1,A,0
+12,0,B,7
+13,1,A,
+14,1,B,
+15,0,A,6
+16,1,B,2
+17,1,A,9
+18,0,B,5
+19,1,A,1
+20,1,B,8
+21,0,A,4
+22,1,B,0
+23,1,A,7
+24,0,B,3")
+cox_subset <- survival::coxph(survival::Surv(time, event) ~ arm + marker,
+                              data = km_fixture)
+km_all <- survival::survfit(survival::Surv(time, event) ~ arm, data = km_fixture)
+record("Kaplan-Meier report uses curve N=24 rather than adjusted Cox N=20",
+       n_obs_used(cox_subset) == 20 && n_events_of(cox_subset) == 12 &&
+         sum(km_all$n.event) == 16 &&
+         identical(km_report_title(km_all, "arm"),
+                   "Kaplan-Meier Survival Curve by arm (N = 24)"))
+km_fixture$other_stratum <- replace(km_fixture$arm, 1:6, NA)
+km_less <- survival::survfit(survival::Surv(time, event) ~ other_stratum,
+                            data = km_fixture)
+record("Kaplan-Meier report uses curve N=18 when plot strata are missing",
+       identical(km_report_title(km_less, "other_stratum"),
+                 "Kaplan-Meier Survival Curve by other_stratum (N = 18)"))
+
 cat("--- 11. Poisson / negative binomial (synthetic trial example) ---\n")
 trial <- make_trial_example()
 record("trial example is deterministic",
