@@ -37,6 +37,10 @@ jobs:
             }
             cat("app.json is in sync with app.R\n")
           '
+      - name: Verify bundled WebR dependencies
+        run: |
+          awk -F '\t' 'NR > 1 {print $3 "  docs/shinylive/webr/packages/" $1 "/" $1 "_" $2 ".tgz"}' \
+            tests/webr-added-dependencies.tsv | sha256sum --check
 
   # Statistical ground-truth validation. Blocking: the script loads the real
   # function definitions from shinylive-app/app.R and exits non-zero on any
@@ -49,6 +53,10 @@ jobs:
         with:
           use-public-rspm: true
       - name: Install packages
-        run: Rscript -e 'install.packages(c("broom","lmtest","sandwich","survival","jsonlite"))'
+        run: Rscript -e 'install.packages(c("broom","lmtest","sandwich","survival","jsonlite","ggplot2","htmltools","shiny","MASS","nlme","lme4"))'
       - name: Run statistical validation
-        run: Rscript tests/validate_statistics.R
+        run: |
+          set -e
+          for suite in tests/validate_statistics.R tests/validate_model_workflows.R tests/validate_binary_risks.R tests/validate_reproduce.R tests/validate_table1_trial.R tests/validate_survival_output.R tests/validate_publication_exports.R; do
+            Rscript "$suite"
+          done

@@ -157,12 +157,107 @@ to_count <- function(x) {
   as.numeric(x)
 }
 
+# Modified-Poisson uses sandwich inference even without clustering.
+qs_rr_vcov <- function(fit, cluster = NULL) {
+  if (anyNA(coef(fit))) stop("Aliased coefficients prevent robust inference.")
+  if (is.null(cluster)) return(sandwich::vcovHC(fit, type = "HC1"))
+  if (length(cluster) != nobs(fit) || anyNA(cluster) || length(unique(cluster)) < 2L)
+    stop("Robust inference requires a non-missing cluster for every fitted row and at least two clusters.")
+  sandwich::vcovCL(fit, cluster = cluster, type = "HC1")
+}
+
+# Fit a separate logit model on the same rows for bounded marginal risks.
+qs_binary_risks <- function(fit, data, exposure, cluster = NULL) {
+  mf <- model.frame(fit)
+  rows <- match(rownames(mf), rownames(data))
+  if (anyNA(rows)) stop("Could not align the standardisation population.")
+  if (!is.null(cluster) && length(cluster) == nrow(data)) cluster <- cluster[rows]
+  d <- data[rows, , drop = FALSE]
+  y <- model.response(mf)
+  if (is.null(exposure) || !length(exposure) || !exposure %in% names(fit$xlevels) ||
+      !all(y %in% c(0, 1))) return(NULL)
+  lev <- fit$xlevels[[exposure]]
+  d[[exposure]] <- factor(d[[exposure]], levels = lev)
+  n <- as.integer(table(d[[exposure]]))
+  e <- vapply(lev, function(g) as.integer(sum(y[d[[exposure]] == g])), integer(1))
+  observed <- data.frame(Group = lev, Events = unname(e), N = n,
+                         Risk = unname(e)/n, check.names = FALSE)
+  result <- list(observed = observed, adjusted = NULL, contrasts = NULL, warning = character())
+  ans <- tryCatch({
+    warnings <- character()
+    logit <- withCallingHandlers(glm(formula(fit), data = d, family = binomial(),
+                                     na.action = na.fail, contrasts = fit$contrasts),
+                                 warning = function(w) {
+                                   warnings <<- c(warnings, conditionMessage(w))
+                                   invokeRestart("muffleWarning")
+                                 })
+    if (!isTRUE(logit$converged) || isTRUE(logit$boundary) || length(warnings) ||
+        any(!is.finite(coef(logit))))
+      stop("The separate logistic model was unstable; only observed risks are shown.")
+    v <- qs_rr_vcov(logit, cluster)
+    if (any(!is.finite(v))) stop("Uncertainty could not be calculated.")
+    ctr <- if (is.null(cluster)) qnorm(.975) else qt(.975, df = length(unique(cluster))-1)
+    riskgrad <- lapply(lev, function(g) {
+      cf <- d
+      cf[[exposure]] <- factor(rep(g, nrow(d)), levels = lev)
+      mm <- model.matrix(delete.response(terms(logit)), cf,
+                         contrasts.arg = logit$contrasts, xlev = logit$xlevels)
+      pr <- plogis(drop(mm %*% coef(logit)))
+      list(risk = mean(pr), grad = colMeans(mm * (pr * (1-pr))))
+    })
+    risks <- vapply(riskgrad, function(o) o$risk, numeric(1))
+    grads <- do.call(rbind, lapply(riskgrad, function(o) o$grad))
+    se <- function(g) sqrt(pmax(0, rowSums((g %*% v) * g)))
+    ses <- se(grads)
+    risk_ci <- ctr * ses / (risks*(1-risks))
+    ref <- if (is.null(logit$contrasts[[exposure]])) NULL else
+      tryCatch({
+        f <- factor(lev, levels = lev)
+        contrasts(f) <- logit$contrasts[[exposure]]
+        which(rowSums(abs(contrasts(f))) == 0)
+      }, error = function(e) integer())
+    if (length(ref) != 1L) ref <- 1L
+    others <- setdiff(seq_along(lev), ref)
+    rd <- risks[others] - risks[ref]
+    delta <- ctr * se(sweep(grads[others,,drop=FALSE], 2L, grads[ref,], "-"))
+    list(adjusted = data.frame(Group = lev, Risk = risks,
+                               Lower = plogis(qlogis(risks) - risk_ci),
+                               Upper = plogis(qlogis(risks) + risk_ci)),
+         contrasts = data.frame(Group = lev[others], Reference = lev[ref],
+                                Difference = rd, Lower = pmax(-1,rd-delta),
+                                Upper = pmin(1,rd+delta)))
+  }, error = function(e) e)
+  if (inherits(ans, "error")) {
+    result$warning <- conditionMessage(ans)
+  } else {
+    result$adjusted <- ans$adjusted
+    result$contrasts <- ans$contrasts
+  }
+  if (!is.null(cluster) && length(unique(cluster)) < 30L)
+    result$warning <- c(result$warning, "With few clusters, confidence intervals may be unreliable.")
+  result
+}
+
+qs_binary_risks_html <- function(x) {
+  if (is.null(x)) return(NULL)
+  shiny::tagList(
+    shiny::h4("Binary outcome risks"),
+    shiny::p("Observed risks describe the fitted sample. Standardised risks average model-predicted probabilities over that same sample at each exposure level. They use a separate logistic model, not the modified-Poisson predictions."),
+    shiny::p("Intervals use robust delta-method standard errors. Differences are percentage-point differences when multiplied by 100; estimates are not automatically causal."),
+    lapply(x$warning, function(w) shiny::p(class = "text-warning", w)),
+    shiny::HTML(df_to_html_table(x$observed, title = "Observed risks")),
+    if (!is.null(x$adjusted)) shiny::HTML(df_to_html_table(x$adjusted, title = "Standardised risks (95% CI)")),
+    if (!is.null(x$contrasts)) shiny::HTML(df_to_html_table(x$contrasts, title = "Standardised risk differences (95% CI)"))
+  )
+}
+
 #' Short and full labels for exponentiated estimates, by model type
 exp_label <- function(model_type) {
-  switch(model_type, "cox" = "HR", "poisson" = "IRR", "negbin" = "IRR", "OR")
+  switch(model_type, "riskratio" = "RR", "cox" = "HR", "poisson" = "IRR", "negbin" = "IRR", "OR")
 }
 exp_label_full <- function(model_type) {
   switch(model_type,
+         "riskratio" = "Risk Ratios",
          "cox" = "Hazard Ratios",
          "poisson" = "Incidence Rate Ratios",
          "negbin" = "Incidence Rate Ratios",
@@ -171,7 +266,7 @@ exp_label_full <- function(model_type) {
 
 #' Model types whose estimates are reported on the exponentiated scale
 is_exp_model <- function(model_type, binary_mixed = FALSE) {
-  model_type %in% c("glm", "cox", "poisson", "negbin") ||
+  model_type %in% c("glm", "cox", "poisson", "negbin", "riskratio") ||
     (model_type == "lmer" && isTRUE(binary_mixed))
 }
 
@@ -192,6 +287,110 @@ n_events_of <- function(mod) {
 #' Count the observations in the plotted strata, not in the adjusted Cox fit.
 km_report_title <- function(km_fit, strata_var) {
   paste0("Kaplan-Meier Survival Curve by ", strata_var, " (N = ", sum(km_fit$n), ")")
+}
+
+# Convert an optional comma-separated list to unique, sorted time points.
+km_parse_times <- function(value, maximum = 12L) {
+  if (is.null(value) || !nzchar(trimws(value))) return(numeric())
+  if (grepl(",\\s*$", value)) stop("Enter a time after the last comma.")
+  parts <- trimws(strsplit(value, ",", fixed = TRUE)[[1]])
+  times <- suppressWarnings(as.numeric(parts))
+  if (any(!is.finite(times) | times < 0))
+    stop("Enter non-negative numeric times separated by commas.")
+  if (length(times) > maximum) stop(paste("Enter no more than", maximum, "times."))
+  sort(unique(times))
+}
+
+# summary.survfit provides the risk set just before t and survival at t.
+# Do not extrapolate survival past the last observation in each stratum.
+km_at_times <- function(fit, times, strata_var) {
+  groups <- if (is.null(fit$strata)) "Overall" else names(fit$strata)
+  ends <- if (is.null(fit$strata)) max(fit$time) else fit$time[cumsum(fit$strata)]
+  z <- summary(fit, times = times, extend = TRUE)
+  stratum <- if (is.null(z$strata)) rep(groups, length(z$time)) else as.character(z$strata)
+  supported <- z$time <= ends[match(stratum, groups)]
+  prefix <- paste0(strata_var, "=")
+  label <- ifelse(startsWith(stratum, prefix), substring(stratum, nchar(prefix) + 1L), stratum)
+  data.frame(group = label, time = z$time, n_risk = z$n.risk,
+    survival = ifelse(supported, z$surv, NA_real_),
+    lower = ifelse(supported, z$lower, NA_real_),
+    upper = ifelse(supported, z$upper, NA_real_),
+    stringsAsFactors = FALSE)
+}
+
+# Treat predictors with more than ten observed levels as unsuitable for this
+# report graphic. If there is no suitable predictor, report overall survival.
+km_strata_choices <- function(data, predictors) {
+  candidates <- intersect(predictors, names(data))
+  candidates[vapply(data[candidates], function(x) {
+    n <- length(unique(x[!is.na(x)]))
+    n > 1L && n <= 10L
+  }, logical(1))]
+}
+
+km_risk_times <- function(end) {
+  if (end == 0) return(0)
+  x <- pretty(c(0, end), n = 4)
+  sort(unique(c(0, x[x >= 0 & x <= end])))
+}
+
+km_add_risk_table <- function(plot, fit, strata_var) {
+  times <- km_risk_times(max(fit$time))
+  risk <- km_at_times(fit, times, strata_var)
+  groups <- unique(risk$group)
+  cells <- matrix("", nrow = length(groups) + 1L, ncol = length(times) + 1L)
+  cells[1, ] <- c("Number at risk", format(times, trim = TRUE))
+  cells[-1, 1] <- groups
+  for (i in seq_along(times)) {
+    at <- risk[risk$time == times[i], , drop = FALSE]
+    cells[-1, i + 1L] <- at$n_risk[match(groups, at$group)]
+  }
+  g <- ggplot2::ggplotGrob(plot)
+  last <- nrow(g)
+  g <- gtable::gtable_add_rows(g, grid::unit(nrow(cells) * 12 + 4, "pt"))
+  x <- c(0.04, seq(0.36, 0.94, length.out = length(times)))
+  for (i in seq_len(nrow(cells))) {
+    y <- grid::unit((nrow(cells) - i + 0.55) * 12, "pt")
+    label <- if (nchar(cells[i, 1]) > 25L)
+      paste0(substr(cells[i, 1], 1, 22), "...") else cells[i, 1]
+    row <- grid::grobTree(
+      grid::textGrob(label, x = grid::unit(x[1], "npc"), y = y, just = "left",
+        gp = grid::gpar(fontsize = 8, fontface = if (i == 1L) "bold" else "plain")),
+      grid::textGrob(cells[i, -1], x = grid::unit(x[-1], "npc"), y = y,
+        gp = grid::gpar(fontsize = 8, fontface = if (i == 1L) "bold" else "plain")))
+    g <- gtable::gtable_add_grob(g, row, t = last + 1L, l = 1L, r = ncol(g))
+  }
+  g
+}
+
+build_km_figure <- function(fit, variable) {
+  fit0 <- survival::survfit0(fit)
+  raw_groups <- if (is.null(fit0$strata)) rep("Overall", length(fit0$time)) else
+    rep(names(fit0$strata), fit0$strata)
+  prefix <- paste0(variable, "=")
+  groups <- ifelse(startsWith(raw_groups, prefix),
+                   substring(raw_groups, nchar(prefix) + 1L), raw_groups)
+  d <- data.frame(time = fit0$time, survival = fit0$surv, group = groups,
+    lower = fit0$lower, upper = fit0$upper)
+  n_groups <- length(unique(groups))
+  plot <- ggplot2::ggplot(d, ggplot2::aes(x = time, y = survival, color = group)) +
+    ggplot2::geom_step(linewidth = 0.9)
+  if (n_groups <= 2) {
+    plot <- plot +
+      ggplot2::geom_step(ggplot2::aes(y = lower), linetype = "dashed", na.rm = TRUE) +
+      ggplot2::geom_step(ggplot2::aes(y = upper), linetype = "dashed", na.rm = TRUE)
+  }
+  plot <- plot +
+    ggplot2::scale_color_manual(values = rep(okabe_ito, length.out = n_groups)) +
+    ggplot2::labs(title = if (nzchar(variable)) km_report_title(fit, variable) else
+        paste0("Kaplan-Meier Survival Curve (N = ", sum(fit$n), ")"),
+      subtitle = if (n_groups <= 2) "Unadjusted; dashed lines: 95% confidence bands" else "Unadjusted",
+      x = "Time", y = "Survival probability", color = variable) +
+    ggplot2::scale_y_continuous(limits = c(0, 1)) +
+    ggplot2::theme_minimal(base_size = 11) +
+    ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"),
+      legend.position = "bottom")
+  km_add_risk_table(plot, fit, variable)
 }
 
 #' Colourblind-safe categorical palette (Okabe-Ito order) for stratified plots
@@ -275,6 +474,7 @@ estimate_description <- function(model_type, binary_mixed = FALSE) {
   switch(model_type,
     "lm" = "Linear regression coefficients",
     "glm" = "Odds ratios from logistic regression",
+    "riskratio" = "Risk ratios from modified-Poisson regression",
     "poisson" = "Incidence rate ratios from Poisson regression",
     "negbin" = "Incidence rate ratios from negative binomial regression",
     "cox" = "Hazard ratios from Cox proportional hazards regression",
@@ -330,6 +530,34 @@ b64encode_raw <- function(raw_vec) {
 #' Safe file reader — detects format from extension
 #' Installs haven/readxl on-demand if not yet available (background install
 #' may still be running when user uploads a non-CSV file).
+# Write tidy downloads without interpreting spreadsheet formulas in labels.
+publication_csv <- function(df) {
+  df[] <- lapply(df, function(x) {
+    if (is.character(x) || is.factor(x)) {
+      x <- as.character(x)
+      index <- !is.na(x) & grepl("^[[:space:]]*[=+@-]|^[\\t\\r\\n]", x, perl = TRUE)
+      x[index] <- paste0("'", x[index])
+    }
+    x
+  })
+  names(df) <- sub("^([[:space:]]*[=+@-])", "'\\1", names(df), perl = TRUE)
+  con <- textConnection("out", "w", local = TRUE)
+  utils::write.csv(df, con, row.names = FALSE, na = "")
+  close(con)
+  paste0(paste(out, collapse = "\r\n"), "\r\n")
+}
+
+publication_vector_pdf <- function(plot) {
+  path <- tempfile(fileext = ".pdf")
+  on.exit(unlink(path), add = TRUE)
+  grDevices::pdf(path, width = 8, height = 5.5, useDingbats = FALSE)
+  dev <- grDevices::dev.cur()
+  on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
+  if (inherits(plot, "ggplot")) print(plot) else grid::grid.draw(plot)
+  grDevices::dev.off(dev)
+  readBin(path, "raw", n = file.info(path)$size)
+}
+
 safe_read_data <- function(file_path, file_name) {
   ext <- tolower(tools::file_ext(file_name))
   tryCatch({
@@ -833,19 +1061,23 @@ table1_ui <- function(id) {
       column(4,
         div(class = "well",
           h4("Table 1 Settings"),
+          selectInput(ns("preset"), "Table style:",
+                      choices = c("Standard" = "standard", "Randomised trial baseline" = "trial")),
           checkboxGroupInput(ns("vars"), "Variables to include:",
                              choices = NULL),
           hr(),
           selectInput(ns("by_var"), "Stratify by (optional):",
                       choices = c("(none)" = ""), selected = ""),
           checkboxInput(ns("add_overall"), "Add overall column", value = FALSE),
-          checkboxInput(ns("add_p"), "Add p-values", value = FALSE),
-          checkboxInput(ns("test_normality"), "Test normality (use Median [IQR] if non-normal)",
-                        value = FALSE),
-          p(class = "text-muted small",
-            "Default: Mean (SD) for all continuous variables.",
-            "Tick to run Shapiro-Wilk test; non-normal variables (p \u2264 0.05)",
-            "switch to Median (IQR)."),
+          conditionalPanel(
+            condition = paste0("input['", ns("preset"), "'] !== 'trial'"),
+            checkboxInput(ns("add_p"), "Add p-values", value = FALSE),
+            checkboxInput(ns("test_normality"), "Choose summaries using a Shapiro-Wilk test",
+                          value = FALSE)
+          ),
+          uiOutput(ns("summary_note")),
+          selectizeInput(ns("median_vars"), "Continuous variables to summarise as median (Q1, Q3):",
+                         choices = NULL, multiple = TRUE),
           hr(),
           actionButton(ns("generate"), "Generate Table 1",
                        class = "btn-primary"),
@@ -875,7 +1107,25 @@ table1_server <- function(id, shared) {
                         choices = c("(none)" = "", vars))
     })
 
+    output$summary_note <- renderUI({
+      p(class = "text-muted small", if (identical(input$preset, "trial")) {
+        "Select the randomised arm as the stratifying variable. Other continuous variables use mean (SD); no baseline p-values are calculated."
+      } else {
+        "Other continuous variables use mean (SD), unless the optional normality test selects median (Q1, Q3)."
+      })
+    })
+
+    observe({
+      req(shared$data)
+      df <- if (is.null(shared$var_types)) shared$data else prepare_model_data(shared$data, shared$var_types)
+      choices <- intersect(input$vars, names(df)[vapply(df, is.numeric, logical(1))])
+      choices <- setdiff(choices, input$by_var)
+      updateSelectizeInput(session, "median_vars", choices = choices,
+                           selected = intersect(isolate(input$median_vars), choices))
+    })
+
     table1_obj <- reactiveVal(NULL)
+    table1_n <- reactiveVal(NULL)
 
     observeEvent(input$generate, {
       req(shared$data)
@@ -886,7 +1136,17 @@ table1_server <- function(id, shared) {
         return()
       }
 
-      by_var <- if (nchar(input$by_var) > 0) input$by_var else NULL
+      by_var <- if (isTruthy(input$by_var)) input$by_var else NULL
+      trial <- identical(input$preset, "trial")
+      add_p <- !trial && isTRUE(input$add_p) && !is.null(by_var)
+      if (trial && is.null(by_var)) {
+        showNotification("Choose the randomised arm as the stratifying variable.", type = "warning")
+        return()
+      }
+      if (!length(setdiff(selected_vars, by_var))) {
+        showNotification("Choose at least one variable other than the stratifying variable.", type = "warning")
+        return()
+      }
 
       # Build subset and apply variable type detection
       cols <- selected_vars
@@ -898,15 +1158,25 @@ table1_server <- function(id, shared) {
         df_sub <- prepare_model_data(df_sub, shared$var_types)
       }
 
+      excluded_arms <- 0L
       # Ensure stratification variable is factor
       if (!is.null(by_var)) {
         df_sub[[by_var]] <- factor(df_sub[[by_var]])
+        if (trial) {
+          have_arm <- !is.na(df_sub[[by_var]])
+          excluded_arms <- sum(!have_arm)
+          df_sub <- df_sub[have_arm, , drop = FALSE]
+          df_sub[[by_var]] <- droplevels(df_sub[[by_var]])
+          if (nlevels(df_sub[[by_var]]) < 2L) {
+            showNotification("The trial preset requires at least two observed arms.", type = "warning")
+            return()
+          }
+        }
       }
 
       tryCatch({
         vt <- shared$var_types
         analysis_vars <- setdiff(cols, by_var)
-        normal_vars <- c()
         nonnormal_vars <- c()
 
         # Classify normality
@@ -914,8 +1184,11 @@ table1_server <- function(id, shared) {
           is_cat <- is.factor(df_sub[[v]]) || is.character(df_sub[[v]]) ||
                     (!is.null(vt) && v %in% vt$variable && vt$type[vt$variable == v] == "categorical")
           if (is_cat) next
-          normal_vars <- c(normal_vars, v)
-          if (isTRUE(input$test_normality)) {
+          if (v %in% input$median_vars) {
+            nonnormal_vars <- c(nonnormal_vars, v)
+            next
+          }
+          if (!trial && isTRUE(input$test_normality)) {
             x <- na.omit(df_sub[[v]])
             if (length(x) >= 3) {
               is_normal <- tryCatch({
@@ -923,7 +1196,6 @@ table1_server <- function(id, shared) {
                 shapiro.test(x)$p.value > 0.05
               }, error = function(e) TRUE)
               if (!is_normal) {
-                normal_vars <- setdiff(normal_vars, v)
                 nonnormal_vars <- c(nonnormal_vars, v)
               }
             }
@@ -944,6 +1216,11 @@ table1_server <- function(id, shared) {
         }
         overall_col_name <- paste0("Overall (N=", n_total, ")")
         tests_used <- character(0)  # for the table footnote
+        fmt_count <- function(n, denom) {
+          if (!denom) return(if (trial) paste0(n, "/0 (not estimable)") else paste0(n, " (0%)"))
+          paste0(n, if (trial) paste0("/", denom) else "",
+                 " (", round(100 * n / denom, 1), "%)")
+        }
 
         for (v in analysis_vars) {
           is_cat <- is.factor(df_sub[[v]]) || is.character(df_sub[[v]]) ||
@@ -958,7 +1235,7 @@ table1_server <- function(id, shared) {
               for (gi in seq_along(groups)) row[[group_col_names[gi]]] <- ""
             }
             row[[overall_col_name]] <- ""
-            if (input$add_p && !is.null(by_var)) {
+            if (add_p) {
               tbl_test <- table(df_sub[[v]], df_sub[[by_var]])
               p_val <- tryCatch({
                 # Use Fisher's exact test when expected cell counts are small
@@ -987,17 +1264,15 @@ table1_server <- function(id, shared) {
               if (!is.null(groups)) {
                 for (gi in seq_along(groups)) {
                   g <- groups[gi]
-                  sub <- df_sub[df_sub[[by_var]] == g, , drop = FALSE]
+                  sub <- df_sub[which(df_sub[[by_var]] == g), , drop = FALSE]
                   n_lv <- sum(sub[[v]] == lv, na.rm = TRUE)
                   denom <- sum(!is.na(sub[[v]]))
-                  pct <- if (denom > 0) round(100 * n_lv / denom, 1) else 0
-                  row[[group_col_names[gi]]] <- paste0(n_lv, " (", pct, "%)")
+                  row[[group_col_names[gi]]] <- fmt_count(n_lv, denom)
                 }
               }
               n_lv_all <- sum(df_sub[[v]] == lv, na.rm = TRUE)
               denom_all <- sum(!is.na(df_sub[[v]]))
-              pct_all <- if (denom_all > 0) round(100 * n_lv_all / denom_all, 1) else 0
-              row[[overall_col_name]] <- paste0(n_lv_all, " (", pct_all, "%)")
+              row[[overall_col_name]] <- fmt_count(n_lv_all, denom_all)
               rows <- c(rows, list(row))
             }
           } else {
@@ -1007,22 +1282,24 @@ table1_server <- function(id, shared) {
             row <- list(Variable = paste0("**", v, "**"), Statistic = stat_label)
             fmt_stat <- function(x) {
               x <- na.omit(x)
-              if (is_nonnormal) {
+              if (!length(x)) return(if (trial) "Not estimable; n=0" else "Not estimable")
+              stat <- if (is_nonnormal) {
                 paste0(round(median(x), 2), " (", round(quantile(x, 0.25), 2), ", ", round(quantile(x, 0.75), 2), ")")
               } else {
-                paste0(round(mean(x), 2), " (", round(sd(x), 2), ")")
+                paste0(round(mean(x), 2), " (", if (length(x) > 1) round(sd(x), 2) else "SD not estimable", ")")
               }
+              if (trial) paste0(stat, "; n=", length(x)) else stat
             }
             if (!is.null(groups)) {
               for (gi in seq_along(groups)) {
                 g <- groups[gi]
-                sub <- df_sub[df_sub[[by_var]] == g, , drop = FALSE]
+                sub <- df_sub[which(df_sub[[by_var]] == g), , drop = FALSE]
                 row[[group_col_names[gi]]] <- fmt_stat(sub[[v]])
               }
             }
             row[[overall_col_name]] <- fmt_stat(df_sub[[v]])
             # p-value
-            if (input$add_p && !is.null(by_var)) {
+            if (add_p) {
               p_val <- tryCatch({
                 n_groups <- length(groups)
                 if (is_nonnormal) {
@@ -1051,19 +1328,17 @@ table1_server <- function(id, shared) {
           }
 
           # Missing-data row for this variable (transparent missing reporting)
-          if (n_miss_v > 0) {
+          if (n_miss_v > 0 || trial) {
             row <- list(Variable = "    Missing", Statistic = "n (%)")
             if (!is.null(groups)) {
               for (gi in seq_along(groups)) {
                 g <- groups[gi]
-                sub <- df_sub[df_sub[[by_var]] == g, , drop = FALSE]
+                sub <- df_sub[which(df_sub[[by_var]] == g), , drop = FALSE]
                 n_m <- sum(is.na(sub[[v]]))
-                pct_m <- if (nrow(sub) > 0) round(100 * n_m / nrow(sub), 1) else 0
-                row[[group_col_names[gi]]] <- paste0(n_m, " (", pct_m, "%)")
+                row[[group_col_names[gi]]] <- fmt_count(n_m, nrow(sub))
               }
             }
-            row[[overall_col_name]] <- paste0(n_miss_v, " (",
-                                              round(100 * n_miss_v / n_total, 1), "%)")
+            row[[overall_col_name]] <- fmt_count(n_miss_v, n_total)
             rows <- c(rows, list(row))
           }
         }
@@ -1076,20 +1351,31 @@ table1_server <- function(id, shared) {
         }))
         names(tbl_df) <- all_cols
         # Remove Overall column only if stratified and user didn't request it
-        if (!is.null(by_var) && !input$add_overall) {
+        if (!is.null(by_var) && !isTRUE(input$add_overall)) {
           tbl_df <- tbl_df[, !grepl("^Overall", names(tbl_df)), drop = FALSE]
         }
         # Remove p-value column if not requested
-        if (!input$add_p || is.null(by_var)) {
+        if (!add_p) {
           tbl_df <- tbl_df[, names(tbl_df) != "p-value", drop = FALSE]
         }
 
         table1_obj(tbl_df)
+        table1_n(n_total)
         shared$table1 <- tbl_df
-        shared$table1_footnote <- if (length(tests_used) > 0) {
-          paste0("Statistical tests: ", paste(unique(tests_used), collapse = "; "),
-                 ". Percentages are among non-missing observations.")
-        } else NULL
+        notes <- "Categorical percentages use available observations; missing percentages use the full column N."
+        if (trial) {
+          notes <- c(notes, "Continuous summaries show the available n. Q1 and Q3 are the 25th and 75th percentiles.",
+                     "No baseline significance tests are performed in the randomised-trial preset.")
+          if (excluded_arms > 0L) {
+            notes <- c(notes, paste0(excluded_arms, " row(s) with missing trial arm excluded from all columns."))
+          }
+        } else if (!is.null(by_var) && anyNA(df_sub[[by_var]])) {
+          notes <- c(notes, "Rows with missing group appear only in the Overall column, if shown.")
+        }
+        if (length(tests_used) > 0L) {
+          notes <- c(notes, paste0("Statistical tests: ", paste(unique(tests_used), collapse = "; "), "."))
+        }
+        shared$table1_footnote <- paste(notes, collapse = " ")
         showNotification("Table 1 generated", type = "message")
       }, error = function(e) {
         showNotification(paste("Error:", conditionMessage(e)), type = "error")
@@ -1101,7 +1387,7 @@ table1_server <- function(id, shared) {
       if (is.null(tbl)) {
         return(p(class = "text-muted", "Configure settings and click 'Generate Table 1'"))
       }
-      n_total <- if (!is.null(shared$data)) nrow(shared$data) else "?"
+      n_total <- table1_n()
       title <- paste0("Table 1. Characteristics of participants (N = ", n_total, ")")
       rendered_html <- df_to_html_table(tbl, title = title, id = ns("table1_html"),
                                         footnote = shared$table1_footnote)
@@ -1180,7 +1466,12 @@ qs_fit_spec <- function(data, spec, restriction = NULL) {
   df <- as.data.frame(data)
   ids <- seq_len(nrow(df))
   rownames(df) <- as.character(ids)
-  if (!is.null(spec$var_types)) df <- prepare_model_data(df, spec$var_types)
+  if (!is.null(spec$var_types)) {
+    for (v in intersect(spec$var_types$variable[spec$var_types$type=="numeric"], names(df))) {
+      if (is.factor(df[[v]]) || is.character(df[[v]])) df[[v]] <- suppressWarnings(as.numeric(as.character(df[[v]])))
+    }
+    df <- prepare_model_data(df, spec$var_types)
+  }
   typ <- spec$model_type
   out <- spec$outcome
   preds <- unique(spec$predictors)
@@ -1278,7 +1569,7 @@ qs_fit_spec <- function(data, spec, restriction = NULL) {
   if (typ == "riskratio" || !is.null(cluster)) {
     if (anyNA(stats::coef(mod))) stop("Some coefficients cannot be estimated; simplify the model before using robust inference.")
     cov <- if (typ=="riskratio") qs_rr_vcov(mod, cluster) else sandwich::vcovCL(mod,cluster=cluster)
-    robust <- lmtest::coeftest(mod, vcov.=cov)
+    robust <- lmtest::coeftest(mod, vcov.=cov, df=if (is.null(cluster)) Inf else length(unique(cluster))-1L)
   }
   pop <- qs_population(df, ids, eligible, used, vars, spec$population_group, event,
                        if (active(cl)) cl else if (active(rand)) rand else "")
@@ -1299,7 +1590,8 @@ qs_tidy_fit <- function(result, type) {
   if (!is.null(result$robust)) {
     r <- result$robust[match(t$term, rownames(result$robust)),,drop=FALSE]
     t$estimate <- r[,1]; t$std.error <- r[,2]; t$statistic <- r[,3]; t$p.value <- r[,4]
-    crit <- if (inherits(m,"lm") && !inherits(m,"glm")) stats::qt(.975,stats::df.residual(m)) else stats::qnorm(.975)
+    df <- attr(result$robust,"df")
+    crit <- if (length(df) && is.finite(df)) stats::qt(.975,df) else stats::qnorm(.975)
     t$conf.low <- t$estimate-crit*t$std.error
     t$conf.high <- t$estimate+crit*t$std.error
   }
@@ -1340,6 +1632,7 @@ model_ui <- function(id) {
           selectInput(ns("model_type"), "Model type:", choices = c(
             "Linear regression" = "lm",
             "Logistic regression" = "glm",
+            "Risk ratios for binary outcomes (modified Poisson)" = "riskratio",
             "Poisson regression (counts)" = "poisson",
             "Negative binomial (overdispersed counts)" = "negbin",
             "Cox regression" = "cox",
@@ -1347,6 +1640,7 @@ model_ui <- function(id) {
           )),
           checkboxGroupInput(ns("predictors"), "Predictor variables:", choices = NULL),
           uiOutput(ns("predictor_types_info")),
+          uiOutput(ns("risk_exposure_ui")),
            tags$details(tags$summary("Eligibility, event and reference levels"),
                        uiOutput(ns("population_controls"))),
            conditionalPanel(
@@ -1387,7 +1681,7 @@ model_ui <- function(id) {
         )
       ),
       column(8,
-         tabsetPanel(
+         tabsetPanel(selected="Results",
            tabPanel("Analysis population",uiOutput(ns("population_table"))),
            tabPanel("Compare models",
                     actionButton(ns("pin_model"),"Save current fit"),
@@ -1396,16 +1690,20 @@ model_ui <- function(id) {
                    uiOutput(ns("comparison_table"))),
            tabPanel("Results",
             div(style = "margin-top: 10px;",
-              uiOutput(ns("model_results"))
+              uiOutput(ns("model_results")),
+              uiOutput(ns("binary_risks"))
             )
           ),
           tabPanel("Plots",
             div(style = "margin-top: 10px;",
               uiOutput(ns("plot_controls")),
               hr(),
-              uiOutput(ns("model_plot_ui")),
+              plotOutput(ns("model_plot"), height="auto"),
               div(style = "margin-top: 10px;",
                 actionButton(ns("download_plot"), "Download Plot (PNG)",
+                             class = "btn-outline-secondary btn-sm"),
+                uiOutput(ns("vector_figure_choice")),
+                actionButton(ns("download_vector"), "Download selected figure (vector PDF)",
                              class = "btn-outline-secondary btn-sm"),
                 actionButton(ns("copy_plot"), "Copy Plot to Clipboard",
                              class = "btn-outline-secondary btn-sm")
@@ -1455,11 +1753,26 @@ model_server <- function(id, shared) {
         "Categorical variables will be auto-converted to factors.")
     })
 
+    output$risk_exposure_ui <- renderUI({
+      req(identical(input$model_type, "riskratio"))
+      vt <- shared$var_types
+      eligible <- if (is.null(vt)) character() else
+        intersect(setdiff(input$predictors, input$outcome), vt$variable[vt$type == "categorical"])
+      selectInput(ns("risk_exposure"), "Categorical predictor for risk summaries",
+                  choices = c("(ratios only)" = "", eligible),
+                  selected = if (!is.null(shared$restore_spec)) shared$restore_spec$risk_exposure else isolate(input$risk_exposure))
+    })
+
     model_fit <- reactiveVal(NULL)
     model_tidy <- reactiveVal(NULL)
     model_missing_info <- reactiveVal(NULL)
     mixed_model_binary <- reactiveVal(FALSE)
     mixed_model_icc <- reactiveVal(NULL)
+
+    setting_id <- function(prefix,var) {
+      pos <- match(var,names(shared$data))
+      if (length(pos)==1L && !is.na(pos)) paste0(prefix,"_",pos) else paste0(prefix,"_none")
+    }
 
     output$population_controls <- renderUI({
       req(shared$data)
@@ -1479,7 +1792,7 @@ model_server <- function(id, shared) {
       lev <- qs_levels(shared$data[[input$eligible_var]])
       restored <- shared$restore_spec
       picked <- if (!is.null(restored) && identical(restored$filters$variable,input$eligible_var)) restored$filters$levels else lev
-      selectInput(ns("eligible_levels"), "Eligible levels", lev, multiple=TRUE, selected=picked)
+      selectInput(ns(setting_id("eligible_levels",input$eligible_var)), "Eligible levels", lev, multiple=TRUE, selected=picked)
     })
     output$event_and_references <- renderUI({
       req(shared$data, input$outcome)
@@ -1490,7 +1803,7 @@ model_server <- function(id, shared) {
       restored <- shared$restore_spec
       event <- qs_levels(d[[input$outcome]])
       e <- if (length(event)==2 && input$model_type %in% c("cox","glm","riskratio","lmer"))
-        selectInput(ns("event_level"), "Event (coded 1)", event,
+        selectInput(ns(setting_id("event_level",input$outcome)), "Event (coded 1)", event,
                     selected=if (!is.null(restored) && identical(restored$outcome,input$outcome) && length(restored$event) && nzchar(restored$event)) restored$event else event[2])
       tagList(e, lapply(refs, function(v) {
         id <- paste0("reference_",match(v,names(d)))
@@ -1510,9 +1823,10 @@ model_server <- function(id, shared) {
         if (length(spec[[field]])) updateSelectInput(session,field,selected=spec[[field]])
       }
       updateCheckboxInput(session,"robust_se",value=isTRUE(spec$robust_se))
+      updateTextInput(session,"offset_unit",value=if (length(spec$offset_unit)) spec$offset_unit else "")
       updateSelectInput(session,"eligible_var",selected=spec$filters$variable)
-      updateSelectInput(session,"eligible_levels",selected=spec$filters$levels)
-      updateSelectInput(session,"event_level",selected=spec$event)
+      updateSelectInput(session,setting_id("eligible_levels",spec$filters$variable),selected=spec$filters$levels)
+      updateSelectInput(session,setting_id("event_level",spec$outcome),selected=spec$event)
     }, ignoreNULL=TRUE)
 
     output$population_table <- renderUI({
@@ -1594,12 +1908,12 @@ model_server <- function(id, shared) {
         if (is.null(x)) "" else x
       }),preds)
       spec <- list(model_type=input$model_type,outcome=outcome,predictors=preds,
-                   var_types=shared$var_types,event=input$event_level,
+                   var_types=shared$var_types,event=if (input$model_type %in% c("glm","cox","riskratio","lmer")) input[[setting_id("event_level",outcome)]] else NULL,
                    references=refs,time_var=input$time_var,random_var=input$random_var,
                    cluster_var=input$cluster_var,robust_se=isTRUE(input$robust_se),
                    offset_var=input$offset_var,offset_unit=input$offset_unit,
                    risk_exposure=input$risk_exposure,population_group=input$population_group,
-                   filters=list(variable=input$eligible_var,levels=input$eligible_levels))
+                   filters=list(variable=input$eligible_var,levels=input[[setting_id("eligible_levels",input$eligible_var)]]))
       if (!is.null(input$offset_var) && nzchar(input$offset_var) &&
           input$model_type %in% c("poisson","negbin") &&
           (is.null(input$offset_unit) || !nzchar(trimws(input$offset_unit)))) {
@@ -1619,6 +1933,8 @@ model_server <- function(id, shared) {
         if (spec$model_type=="negbin") shared$pkgs_used <- union(shared$pkgs_used,"MASS")
         if (spec$model_type=="cox") shared$pkgs_used <- union(shared$pkgs_used,"survival")
         if (!is.null(result$robust)) shared$pkgs_used <- union(shared$pkgs_used,c("sandwich","lmtest"))
+        if (!is.null(result$cluster) && length(unique(result$cluster)) < 30)
+          showNotification("Few clusters: review small-sample inference before using these confidence intervals.",type="warning",duration=10)
         mixed_model_binary(result$binary_mixed)
         if (spec$model_type=="lmer") {
           # Calculate ICC with 95% CI
@@ -1662,7 +1978,7 @@ model_server <- function(id, shared) {
         model_tidy(tidy_df)
         shared$model_result <- list(fit=mod,tidy=tidy_df,type=spec$model_type,
           is_binary_mixed=result$binary_mixed, used_robust_se=!is.null(result$robust),
-          binary_risks=binary_risks, repro_spec=spec, population=result$population)
+          binary_risks=binary_risks, repro_spec=spec, population=result$population, eligible_rows=result$eligible)
         n_total <- result$population$n_eligible
         n_used <- result$population$n_used
         n_dropped <- n_total-n_used
@@ -1676,7 +1992,7 @@ model_server <- function(id, shared) {
                    "%) excluded due to missing data."),
             type = "warning", duration = 10)
         } else {
-          showNotification("Model fitted successfully. No observations excluded.", type = "message")
+          showNotification("Model fitted. All eligible rows were included.", type = "message")
         }
 
       }, error = function(e) {
@@ -1684,6 +2000,8 @@ model_server <- function(id, shared) {
                          type = "error", duration = 12)
       })
     })
+
+    output$binary_risks <- renderUI(qs_binary_risks_html(shared$model_result$binary_risks))
 
     output$model_results <- renderUI({
       tidy_df <- model_tidy()
@@ -1705,7 +2023,7 @@ model_server <- function(id, shared) {
         } else {
           missing_banner <- div(class = "alert alert-success", style = "font-size: 13px;",
             tags$strong("Missing data: "),
-            paste0("No observations excluded. Model fitted on all ", miss_info$n_total, " observations."))
+            paste0("Model fitted on all ", miss_info$n_total, " eligible observations."))
         }
       }
 
@@ -1715,7 +2033,7 @@ model_server <- function(id, shared) {
       # ICC banner for mixed models
       icc_banner <- NULL
       icc_info <- mixed_model_icc()
-      if (!is.null(icc_info) && input$model_type == "lmer") {
+      if (!is.null(icc_info) && shared$model_result$repro_spec$model_type == "lmer") {
         model_type_label <- if (mixed_model_binary()) "Binary" else "Linear"
         icc_banner <- div(class = "alert alert-info", style = "font-size: 13px;",
           tags$strong(paste0(model_type_label, " mixed model — ")),
@@ -1749,8 +2067,8 @@ model_server <- function(id, shared) {
 
       # For exponentiated models (glm/cox/binary lmer), use ci_lower/ci_upper (OR/HR scale)
       # and DROP the raw log-odds conf.low/conf.high to avoid duplicate CI columns
-      is_exp <- is_exp_model(input$model_type) ||
-                (input$model_type == "lmer" && mixed_model_binary())
+      is_exp <- is_exp_model(shared$model_result$repro_spec$model_type) ||
+                (shared$model_result$repro_spec$model_type == "lmer" && mixed_model_binary())
       if (is_exp && "ci_lower" %in% names(display_df)) {
         display_df$conf.low <- NULL
         display_df$conf.high <- NULL
@@ -1765,7 +2083,7 @@ model_server <- function(id, shared) {
         names(display_df)[names(display_df) == "conf.high"] <- "CI Upper"
       }
       if ("OR_HR" %in% names(display_df)) {
-        or_label <- exp_label(input$model_type)
+        or_label <- exp_label(shared$model_result$repro_spec$model_type)
         names(display_df)[names(display_df) == "OR_HR"] <- or_label
       }
       names(display_df)[names(display_df) == "term"] <- "Term"
@@ -1776,7 +2094,7 @@ model_server <- function(id, shared) {
 
       # Reorder columns: Term, Estimate immediately before CI, P-value after CI
       if (is_exp) {
-        or_label <- exp_label(input$model_type)
+        or_label <- exp_label(shared$model_result$repro_spec$model_type)
         desired_order <- c("Term", "Estimate", or_label,
                            "CI Lower", "CI Upper", "P-value", "Std. Error", "Statistic")
       } else {
@@ -1790,12 +2108,18 @@ model_server <- function(id, shared) {
       display_df <- display_df[, c(desired_order, remaining), drop = FALSE]
 
       # Build Table 2 title naming the estimate
-      estimate_desc <- estimate_description(input$model_type, mixed_model_binary())
+      estimate_desc <- estimate_description(shared$model_result$repro_spec$model_type, mixed_model_binary())
       table2_title <- paste0("Table 2. ", estimate_desc, " (N = ", n_analytical, ")")
+
+      offset_info <- if (shared$model_result$type %in% c("poisson","negbin") &&
+          length(shared$model_result$repro_spec$offset_var) &&
+          nzchar(shared$model_result$repro_spec$offset_var))
+        p(class="text-muted",paste("Log exposure-time offset:",
+          shared$model_result$repro_spec$offset_var,paste0("(",shared$model_result$repro_spec$offset_unit,").")))
 
       # Discrimination (AUC) banner for logistic models
       auc_banner <- NULL
-      if (input$model_type == "glm") {
+      if (shared$model_result$repro_spec$model_type == "glm") {
         mod_auc <- model_fit()
         a <- tryCatch(calc_auc(fitted(mod_auc), mod_auc$y), error = function(e) NULL)
         if (!is.null(a)) {
@@ -1835,7 +2159,7 @@ model_server <- function(id, shared) {
       # Store for reuse in Step 5
       shared$model_result_html <- rendered_html
       table_html <- HTML(rendered_html)
-      tagList(missing_banner, icc_banner, auc_banner, table_html, fit_stats_banner)
+      tagList(missing_banner, offset_info, icc_banner, auc_banner, table_html, fit_stats_banner)
     })
 
     # Copy regression results to clipboard
@@ -1854,7 +2178,7 @@ model_server <- function(id, shared) {
       diag_parts <- list()
 
       # VIF
-      if (input$show_vif && input$model_type %in% c("lm", "glm", "poisson", "negbin")) {
+      if (input$show_vif && shared$model_result$repro_spec$model_type %in% c("lm", "glm", "poisson", "negbin")) {
         if (requireNamespace("car", quietly = TRUE)) {
           shared$pkgs_used <- union(shared$pkgs_used, "car")
           vif_html <- tryCatch({
@@ -1878,11 +2202,11 @@ model_server <- function(id, shared) {
       }
 
       # Estimated marginal means (lm/glm/count models)
-      if (input$model_type %in% c("lm", "glm", "poisson", "negbin")) {
+      if (shared$model_result$repro_spec$model_type %in% c("lm", "glm", "poisson", "negbin")) {
         if (requireNamespace("emmeans", quietly = TRUE)) {
           shared$pkgs_used <- union(shared$pkgs_used, "emmeans")
           emm_html <- tryCatch({
-            preds <- input$predictors
+            preds <- shared$model_result$repro_spec$predictors
             factor_preds <- preds[sapply(shared$data[preds], function(x) {
               is.factor(x) || is.character(x) || (is.numeric(x) && length(unique(na.omit(x))) <= 10)
             })]
@@ -1899,7 +2223,7 @@ model_server <- function(id, shared) {
       }
 
       # Cox regression diagnostics
-      if (input$model_type == "cox") {
+      if (shared$model_result$repro_spec$model_type == "cox") {
         cox_html <- tryCatch({
           parts <- "<h5>Cox Model Diagnostics</h5>"
 
@@ -1963,7 +2287,7 @@ model_server <- function(id, shared) {
         plot_df$hi <- as.numeric(plot_df$ci_upper)
         build_forest_plot(plot_df,
           title = paste0("Forest Plot - All Predictors (N = ", n_diag, ")"),
-          x_label = paste0(sub("s$", "", exp_label_full(input$model_type)),
+          x_label = paste0(sub("s$", "", exp_label_full(shared$model_result$repro_spec$model_type)),
                            " (95% CI, log scale)"),
           ref_line = 1, log_scale = TRUE)
       } else {
@@ -1999,7 +2323,7 @@ model_server <- function(id, shared) {
       }
 
       # Build description
-      mtype <- input$model_type
+      mtype <- shared$model_result$repro_spec$model_type
       if (is_exp_model(mtype)) {
         label <- exp_label_full(mtype)
         desc_items <- sapply(seq_len(nrow(plot_df)), function(i) {
@@ -2056,9 +2380,9 @@ model_server <- function(id, shared) {
       if (is.null(mod)) {
         return(p(class = "text-muted", "Fit a model first (Results tab), then select variables to plot."))
       }
-      mtype <- input$model_type
-      preds <- input$predictors
-      outcome <- input$outcome
+      mtype <- shared$model_result$repro_spec$model_type
+      preds <- shared$model_result$repro_spec$predictors
+      outcome <- shared$model_result$repro_spec$outcome
       if (length(preds) == 0) return(NULL)
 
       tidy_df <- model_tidy()
@@ -2073,15 +2397,20 @@ model_server <- function(id, shared) {
       )
 
       if (mtype == "cox") {
-        km_choices <- intersect(preds, names(shared$data))
+        km_choices <- km_strata_choices(shared$data, preds)
         tagList(
           forest_section,
           hr(),
           p(strong("Kaplan-Meier Survival Curve")),
           selectInput(ns("km_strata"), "Stratify survival curve by:",
-            choices = km_choices, selected = km_choices[1])
+            choices = c(if (!length(km_choices)) c("Overall" = ""), km_choices),
+            selected = if (length(km_choices)) km_choices[1] else ""),
+          textInput(ns("km_times"), "Survival estimates at times (optional):",
+            placeholder = "e.g. 6, 12, 24"),
+          p(class = "text-muted small", "Use the same units as the follow-up variable."),
+          uiOutput(ns("km_time_results"))
         )
-      } else if (mtype %in% c("glm", "poisson", "negbin") ||
+      } else if (mtype %in% c("glm", "poisson", "negbin", "riskratio") ||
                  (mtype == "lmer" && mixed_model_binary())) {
         or_label <- if (mtype == "lmer") "Odds Ratios (mixed-effects)" else exp_label_full(mtype)
         tagList(
@@ -2109,8 +2438,41 @@ model_server <- function(id, shared) {
       }
     })
 
-    # Track number of plots for dynamic height
-    n_plots <- reactiveVal(1)
+    km_plot_spec <- reactive({
+      spec <- shared$model_result$repro_spec
+      if (is.null(model_fit()) || !identical(spec$model_type,"cox") ||
+          !requireNamespace("survival", quietly = TRUE)) return(NULL)
+      df <- shared$data[shared$model_result$eligible_rows,,drop=FALSE]
+      km_var <- input$km_strata
+      choices <- km_strata_choices(df, spec$predictors)
+      if (is.null(km_var) || !(km_var %in% choices))
+        km_var <- if (length(choices)) choices[1] else ""
+      tryCatch({
+        data <- data.frame(time=qs_survival_time(df[[spec$time_var]]),
+                           event=as.integer(as.character(df[[spec$outcome]])==spec$event))
+        if (nzchar(km_var)) data$group <- df[[km_var]]
+        f <- if (nzchar(km_var)) survival::Surv(time,event)~group else survival::Surv(time,event)~1
+        fit <- survival::survfit(f,data=data)
+        labs <- names(fit$strata)
+        if (!is.null(labs)) names(fit$strata) <- paste0(km_var,"=",substring(labs,7L))
+        list(fit=fit, variable=km_var)
+      },error=function(e) NULL)
+    })
+
+    output$km_time_results <- renderUI({
+      spec <- km_plot_spec()
+      req(spec)
+      times <- tryCatch(km_parse_times(input$km_times), error = identity)
+      if (inherits(times, "error")) return(p(class = "text-danger", conditionMessage(times)))
+      if (!length(times)) return(NULL)
+      d <- km_at_times(spec$fit, times, spec$variable)
+      fmt <- function(x) ifelse(is.na(x), "Not available", sprintf("%.1f%%", 100 * x))
+      HTML(df_to_html_table(data.frame(Group = d$group, Time = d$time,
+        "At risk" = d$n_risk, Survival = fmt(d$survival),
+        "95% CI lower" = fmt(d$lower), "95% CI upper" = fmt(d$upper),
+        check.names = FALSE), title = "Unadjusted survival estimates",
+        footnote = "Survival is not reported beyond observed follow-up in a group."))
+    })
 
     # The reactive that builds the list of model plots (forest, ROC, KM, ...).
     # Reports embed each figure separately (tall stacked composites get sliced
@@ -2118,7 +2480,7 @@ model_server <- function(id, shared) {
     current_plot_list <- reactive({
       mod <- model_fit()
       if (is.null(mod)) return(NULL)
-      mtype <- input$model_type
+      mtype <- shared$model_result$repro_spec$model_type
 
       # Get analytical sample size for titles
       miss_info <- model_missing_info()
@@ -2199,61 +2561,12 @@ model_server <- function(id, shared) {
         if (!is.null(roc_p)) plot_list <- c(plot_list, list(roc_p))
       }
 
-      # --- KM survival curve (Cox only — always shown) ---
+      # Compiled as one figure so Word/PDF/PNG keep curve and risk counts together.
       if (mtype == "cox") {
-        if (requireNamespace("survival", quietly = TRUE)) {
-          # The stratify-by control only exists once the Plots tab has been
-          # rendered; before that (e.g. fit -> straight to Step 5 export)
-          # fall back to the first predictor so the KM is never silently lost.
-          km_var <- input$km_strata
-          if (is.null(km_var) || !(km_var %in% names(shared$data))) {
-            km_var <- intersect(input$predictors, names(shared$data))[1]
-          }
-          if (!is.null(km_var) && !is.na(km_var) && km_var %in% names(shared$data)) {
-            km_p <- tryCatch({
-              df <- shared$data
-              if (!is.null(shared$var_types)) df <- prepare_model_data(df, shared$var_types)
-              time_var <- input$time_var
-              outcome <- input$outcome
-              if (is.factor(df[[time_var]])) df[[time_var]] <- as.numeric(as.character(df[[time_var]]))
-              bin <- to_binary01(df[[outcome]])
-              if (!is.null(bin)) df[[outcome]] <- bin$values
-              km_formula <- as.formula(paste0("survival::Surv(", time_var, ", ", outcome, ") ~ ", km_var))
-              km_fit <- survival::survfit(km_formula, data = df)
-              km_data <- data.frame(
-                time = km_fit$time, surv = km_fit$surv,
-                upper = km_fit$upper, lower = km_fit$lower,
-                strata = rep(names(km_fit$strata), km_fit$strata)
-              )
-              km_data$strata <- gsub(paste0("^", km_var, "="), "", km_data$strata)
-              n_strata <- length(unique(km_data$strata))
-              km_gg <- ggplot2::ggplot(km_data,
-                                       ggplot2::aes(x = time, y = surv, color = strata)) +
-                ggplot2::geom_step(linewidth = 0.9)
-              # CI bands only for <=2 groups — beyond that they turn to noise
-              if (n_strata <= 2) {
-                km_gg <- km_gg +
-                  ggplot2::geom_step(ggplot2::aes(y = lower), linetype = "dashed",
-                                     alpha = 0.4, linewidth = 0.4) +
-                  ggplot2::geom_step(ggplot2::aes(y = upper), linetype = "dashed",
-                                     alpha = 0.4, linewidth = 0.4)
-              }
-              km_gg +
-                ggplot2::scale_color_manual(values = rep(okabe_ito,
-                                                         length.out = n_strata)) +
-                ggplot2::labs(
-                  title = km_report_title(km_fit, km_var),
-                  subtitle = if (n_strata <= 2) "Dashed lines: 95% confidence bands" else NULL,
-                  x = "Time", y = "Survival Probability",
-                  color = km_var, fill = km_var) +
-                ggplot2::scale_y_continuous(limits = c(0, 1)) +
-                ggplot2::theme_minimal(base_size = 13) +
-                ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"),
-                               plot.title.position = "plot",
-                               legend.position = "bottom")
-            }, error = function(e) NULL)
-            if (!is.null(km_p)) plot_list <- c(plot_list, list(km_p))
-          }
+        spec <- km_plot_spec()
+        if (!is.null(spec)) {
+          km_p <- build_km_figure(spec$fit, spec$variable)
+          plot_list <- c(plot_list, list(km_p))
         }
       }
 
@@ -2261,7 +2574,7 @@ model_server <- function(id, shared) {
       if (mtype %in% c("lm", "lmer") && !is.null(input$plot_type_lm) && input$plot_type_lm == "scatter") {
         sel <- input$plot_vars
         if (!is.null(sel) && length(sel) > 0) {
-          outcome <- input$outcome
+          outcome <- shared$model_result$repro_spec$outcome
           df <- shared$data
           if (!is.null(df) && !is.null(shared$var_types)) {
             df <- prepare_model_data(df, shared$var_types)
@@ -2293,8 +2606,6 @@ model_server <- function(id, shared) {
         }
       }
 
-      # Set plot count for dynamic height
-      n_plots(length(plot_list))
       plot_list
     })
 
@@ -2307,18 +2618,16 @@ model_server <- function(id, shared) {
       tryCatch({
         install_if_needed("gridExtra")
         shared$pkgs_used <- union(shared$pkgs_used, "gridExtra")
-        do.call(gridExtra::grid.arrange, c(plot_list, ncol = 1))
+        do.call(gridExtra::arrangeGrob, c(plot_list, ncol = 1))
       }, error = function(e) plot_list[[1]])
     })
 
-    # Dynamic plot height — one plot = 500px, stacked vertically 500px each
-    output$model_plot_ui <- renderUI({
-      # Trigger on current_plot so we re-render when plot changes
-      p <- tryCatch(current_plot(), error = function(e) NULL)
-      if (is.null(p)) return(plotOutput(ns("model_plot"), height = "500px"))
-      plot_height <- paste0(n_plots() * 500, "px")
-      plotOutput(ns("model_plot"), height = plot_height)
-    })
+    # Keep the output binding stable when the number of plots changes.
+    plot_height <- function() {
+      plots <- current_plot_list()
+      if (!length(plots)) return(500)
+      sum(vapply(plots,function(p) if (inherits(p,"gtable")) 750 else 500,numeric(1)))
+    }
 
     output$model_plot <- renderPlot({
       p <- tryCatch(current_plot(), error = function(e) {
@@ -2335,7 +2644,7 @@ model_server <- function(id, shared) {
         grid::grid.newpage()
         grid::grid.draw(p)
       }
-    })
+    },height=plot_height)
 
     # Store plot info in shared for reports/LLM
     observe({
@@ -2344,7 +2653,7 @@ model_server <- function(id, shared) {
         shared$plots <- NULL
         return()
       }
-      mtype <- input$model_type
+      mtype <- shared$model_result$repro_spec$model_type
 
       # Build descriptions of what was plotted
       plot_descriptions <- list()
@@ -2405,20 +2714,17 @@ model_server <- function(id, shared) {
         )))
       }
 
-      # Kaplan-Meier description (Cox) — mirrors the fallback in the plot list
+      # Use the same population and strata as the Kaplan-Meier graphic.
       if (mtype == "cox") {
-        km_var <- input$km_strata
-        if (is.null(km_var) || !(km_var %in% names(shared$data))) {
-          km_var <- intersect(input$predictors, names(shared$data))[1]
-        }
-        if (!is.null(km_var) && !is.na(km_var)) {
+        spec <- km_plot_spec()
+        if (!is.null(spec)) {
+          group_description <- if (nzchar(spec$variable))
+            paste("stratified by", spec$variable) else "for all eligible observations"
           plot_descriptions <- c(plot_descriptions, list(list(
             type = "km_curve",
-            title = paste0("Kaplan-Meier Survival Curve by ", km_var),
-            description = paste0(
-              "Kaplan-Meier survival curves stratified by ", km_var,
-              ", with 95% confidence bands shown as dashed lines when there ",
-              "are two or fewer groups.")
+            title = "Unadjusted Kaplan-Meier Survival Curve",
+            description = paste("Unadjusted Kaplan-Meier survival", group_description,
+              "with the number at risk just before each tabulated time.")
           )))
         }
       }
@@ -2426,7 +2732,7 @@ model_server <- function(id, shared) {
       # Additional exposure vs outcome plots (lm/lmer scatter)
       if (mtype %in% c("lm", "lmer") && !is.null(input$plot_type_lm) && input$plot_type_lm == "scatter") {
         sel_vars <- input$plot_vars
-        outcome <- input$outcome
+        outcome <- shared$model_result$repro_spec$outcome
         if (!is.null(sel_vars) && length(sel_vars) > 0 && !is.null(outcome)) {
           vt <- shared$var_types
           if (length(sel_vars) > 1) {
@@ -2484,7 +2790,7 @@ model_server <- function(id, shared) {
     get_plot_base64 <- function() {
       p <- current_plot()
       if (is.null(p)) return(NULL)
-      render_plot_b64(p, height = n_plots() * 500)
+      render_plot_b64(p, height = plot_height())
     }
 
     # One image per figure — used by reports so no figure is taller than a
@@ -2492,10 +2798,35 @@ model_server <- function(id, shared) {
     get_plot_base64_list <- function() {
       pl <- current_plot_list()
       if (length(pl) == 0) return(NULL)
-      out <- lapply(pl, render_plot_b64)
+      out <- lapply(pl, function(p) render_plot_b64(p, height = if (inherits(p, "gtable")) 750 else 500))
       out <- out[!vapply(out, is.null, logical(1))]
       if (length(out) == 0) NULL else out
     }
+
+    output$vector_figure_choice <- renderUI({
+      plots <- current_plot_list()
+      if (!length(plots)) return(NULL)
+      labels <- vapply(seq_along(plots), function(i) {
+        title <- tryCatch(plots[[i]]$labels$title, error = function(e) NULL)
+        paste0(i, if (is.character(title) && length(title) == 1L) paste0(": ", title) else ": Figure")
+      }, character(1))
+      selectInput(ns("vector_figure"), "Figure to export:", setNames(seq_along(plots), labels))
+    })
+    observeEvent(input$download_vector, {
+      plots <- current_plot_list()
+      i <- suppressWarnings(as.integer(input$vector_figure))
+      if (length(i) != 1L || is.na(i) || i < 1L || i > length(plots)) {
+        showNotification("Fit a model and choose a figure first.", type = "warning")
+        return()
+      }
+      bytes <- tryCatch(publication_vector_pdf(plots[[i]]), error = function(e) NULL)
+      if (is.null(bytes)) {
+        showNotification("The vector figure could not be exported.", type = "error")
+        return()
+      }
+      session$sendCustomMessage("downloadPublicationPDF",
+        list(data = b64encode_raw(bytes), filename = paste0("figure_", i, ".pdf")))
+    })
 
     # Download plot as PNG
     observeEvent(input$download_plot, {
@@ -2548,6 +2879,161 @@ model_server <- function(id, shared) {
 # MODULE: Step 5 — Results & Export
 # =============================================================================
 
+# Saved analysis settings contain the model design, never the uploaded rows.
+qs_repro_validate <- function(spec, data, depth = 0L) {
+  if (!is.list(spec) || is.null(names(spec)) || anyDuplicated(names(spec)) || depth > 1L)
+    stop("Invalid QuickStats model settings")
+  if (length(spec[["restriction_rows"]]))
+    stop("A row-indexed sample cannot be exported. Save the comparison recipe instead.")
+  allowed <- c("model_type", "outcome", "predictors", "var_types", "event",
+               "references", "time_var", "random_var", "cluster_var", "robust_se",
+               "offset_var", "offset_unit", "population_group", "risk_exposure", "filters", "paired_spec", "restriction_rows")
+  if (!all(names(spec) %in% allowed)) stop("Unrecognised field in model settings")
+  scalar <- function(v, optional = FALSE) {
+    if (is.null(v) && optional) return("")
+    if (!is.character(v) || length(v) != 1L || is.na(v) || (!optional && !nzchar(v)))
+      stop("Invalid model setting")
+    v
+  }
+  vector <- function(v) {
+    if (!length(v)) return(character())
+    if (!is.character(v) || anyNA(v) || any(!nzchar(v))) stop("Invalid category or column selection")
+    unname(v)
+  }
+  spec$model_type <- scalar(spec[["model_type"]])
+  if (!spec$model_type %in% c("lm", "glm", "poisson", "negbin", "cox", "lmer", "riskratio"))
+    stop("Unsupported model family")
+  spec$outcome <- scalar(spec[["outcome"]])
+  spec$predictors <- vector(spec[["predictors"]])
+  if (!length(spec$predictors) || anyDuplicated(spec$predictors) || spec$outcome %in% spec$predictors)
+    stop("Invalid predictor selection")
+  for (nm in c("event", "time_var", "random_var", "cluster_var", "offset_var", "offset_unit", "population_group", "risk_exposure"))
+    spec[[nm]] <- scalar(spec[[nm]], TRUE)
+  cols <- c(spec$outcome, spec$predictors, spec$time_var, spec$random_var, spec$cluster_var,
+            spec$offset_var, spec$population_group, spec$risk_exposure)
+  if (!all(cols[nzchar(cols)] %in% names(data))) stop("The uploaded data do not contain all model columns")
+  types <- spec[["var_types"]]
+  if (!is.null(types)) {
+    if (!is.data.frame(types) || !all(c("variable", "type") %in% names(types)) ||
+        !is.character(types$variable) || !is.character(types$type) ||
+        anyNA(types$variable) || anyNA(types$type) || anyDuplicated(types$variable))
+      stop("Invalid variable types in settings")
+    spec$var_types <- types[types$variable %in% names(data), c("variable", "type"), drop = FALSE]
+  }
+  refs <- spec[["references"]]
+  if (!length(refs)) {
+    spec$references <- setNames(character(), character())
+  } else {
+    if (is.null(names(refs)) || anyNA(names(refs)) || anyDuplicated(names(refs)) ||
+        !all(names(refs) %in% spec$predictors)) stop("Invalid reference category selection")
+    spec$references <- vapply(refs, scalar, character(1), optional = TRUE)
+  }
+  filter <- spec[["filters"]]
+  if (length(filter)) {
+    if (!is.list(filter) || !all(names(filter) %in% c("variable", "levels")) ||
+        anyDuplicated(names(filter))) stop("Invalid eligibility filter")
+    variable <- scalar(filter[["variable"]], TRUE)
+    if (nzchar(variable) && !variable %in% names(data)) stop("Eligibility filter column is missing")
+    spec$filters <- list(variable = variable, levels = vector(filter[["levels"]]))
+  }
+  robust <- spec[["robust_se"]]
+  if (!is.null(robust) && (!is.logical(robust) || length(robust) != 1L || is.na(robust)))
+    stop("Invalid standard error setting")
+  spec$robust_se <- isTRUE(robust)
+  if (!is.null(spec[["paired_spec"]]))
+    spec$paired_spec <- qs_repro_validate(spec$paired_spec, data, depth + 1L)
+  spec
+}
+
+qs_repro_settings <- function(spec, data) {
+  spec <- qs_repro_validate(spec, data)
+  # Force references to a JSON object and selected levels/predictors to arrays.
+  pack <- function(s) {
+    s$references <- as.list(s$references)
+    s$predictors <- unname(as.list(s$predictors))
+    if (length(s$filters)) s$filters$levels <- unname(as.list(s$filters$levels))
+    if (!is.null(s$paired_spec)) s$paired_spec <- pack(s$paired_spec)
+    s
+  }
+  jsonlite::toJSON(list(schema = "quickstats-model", version = 1L, model = pack(spec)),
+                   auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA)
+}
+
+qs_repro_read <- function(json, data) {
+  x <- jsonlite::fromJSON(json, simplifyVector = TRUE)
+  if (!is.list(x) || !identical(x[["schema"]], "quickstats-model") ||
+      !identical(x[["version"]], 1L))
+    stop("Choose a version 1 QuickStats model settings file")
+  qs_repro_validate(x[["model"]], data)
+}
+
+qs_repro_script <- function(spec, data, helpers, expected = NULL, package_versions = character()) {
+  spec <- qs_repro_validate(spec, data)
+  root <- environment(qs_repro_script)
+  pending <- unique(c("safe_read_data", "qs_repro_validate", "qs_fit_spec", "qs_tidy_fit",
+                      "n_obs_used", if (!is.null(spec$paired_spec)) "qs_fit_paired",
+                      if (spec$model_type == "riskratio") "qs_binary_risks", helpers))
+  seen <- character()
+  body <- character()
+  while (length(pending)) {
+    nm <- pending[[1]]
+    pending <- pending[-1L]
+    if (nm %in% c(seen, "install_if_needed")) next
+    if (!exists(nm, envir = root, inherits = FALSE))
+      stop("This analysis uses an unsupported replay helper: ", nm)
+    f <- get(nm, envir = root, inherits = FALSE)
+    if (!is.function(f) || !identical(environment(f), root))
+      stop("This analysis uses an unsupported replay helper: ", nm)
+    seen <- c(seen, nm)
+    symbols <- intersect(all.names(base::body(f), unique = TRUE), ls(root, all.names = TRUE))
+    deps <- symbols[vapply(symbols, function(x) {
+      y <- get(x, envir = root, inherits = FALSE)
+      is.function(y) && identical(environment(y), root)
+    }, logical(1))]
+    pending <- unique(c(pending, setdiff(deps, seen)))
+    body <- c(body, paste0(nm, " <- ", paste(deparse(f, width.cutoff = 500L), collapse = "\n")), "")
+  }
+  dump <- function(x) paste(capture.output(dput(x, control = c("keepNA", "keepInteger", "niceNames",
+                                                             "showAttributes"))), collapse = "\n")
+  c("# QuickStats model replay. No participant-level data are included.",
+    "# Usage: Rscript quickstats-analysis.R path/to/original-data.csv",
+    "# The script uses your original data locally and writes quickstats-estimates.csv.",
+    paste0("# R and packages at export: ", paste(c(R.version.string, package_versions), collapse = "; ")),
+    "", body,
+    "install_if_needed <- function(pkg) {",
+    "  if (!requireNamespace(pkg, quietly = TRUE)) stop('Install the R package before running: ', pkg)",
+    "}",
+    paste0("spec <- ", dump(spec)), paste0("expected <- ", dump(expected)),
+    "args <- commandArgs(trailingOnly = TRUE)",
+    "if (length(args) != 1L) stop('Supply the path to the original analysis data file.')",
+    "loaded <- safe_read_data(args[1], basename(args[1]))",
+    "if (!is.null(loaded$error)) stop(loaded$error)",
+    "spec <- qs_repro_validate(spec, loaded$data)",
+    if (is.null(spec$paired_spec)) "analysis <- qs_fit_spec(loaded$data, spec)" else
+      "analysis <- qs_fit_paired(loaded$data, spec, spec$paired_spec)$left",
+    "if (is.null(analysis$fit)) stop('Could not replay the saved model.')",
+    "estimates <- qs_tidy_fit(analysis, spec$model_type)",
+    "if (!is.data.frame(estimates)) stop('The replay did not return a result table.')",
+    "if (!is.null(expected)) {",
+    "  same <- isTRUE(all.equal(expected$tidy, estimates, tolerance = 1e-8, check.attributes = FALSE))",
+    "  if (!same || !identical(as.integer(expected$n), as.integer(n_obs_used(analysis$fit))))",
+    "    stop('Replay differs from the original fit. Check input data and R package versions.')",
+    "}",
+    "cat('Analysed N:', n_obs_used(analysis$fit), '\\n')",
+    "write.csv(estimates, 'quickstats-estimates.csv', row.names = FALSE)",
+    if (spec$model_type == "riskratio") c(
+      "risks <- qs_binary_risks(analysis$fit, analysis$df, spec$risk_exposure, analysis$cluster)",
+      "if (!is.null(expected$binary_risks) &&",
+      "    !isTRUE(all.equal(expected$binary_risks, risks, tolerance = 1e-8, check.attributes = FALSE)))",
+      "  stop('Replay differs from the original adjusted-risk analysis.')",
+      "for (nm in intersect(c('observed','adjusted','contrasts'), names(risks)))",
+      "  if (is.data.frame(risks[[nm]]) && nrow(risks[[nm]]))",
+      "    write.csv(risks[[nm]], paste0('quickstats-risks-', nm, '.csv'), row.names = FALSE)",
+      "if (length(risks$warning)) warning(paste(risks$warning, collapse = '; '))"
+    ))
+}
+
+
 results_ui <- function(id) {
   ns <- NS(id)
   tagList(
@@ -2561,6 +3047,17 @@ results_ui <- function(id) {
           ),
           div(class = "card-body",
             tabsetPanel(
+              selected = "Table 1",
+              tabPanel("Reproduce model",
+                h5("Save or rerun this model"),
+                p("Files do not include uploaded rows. Settings include variable names and selected categories. The script includes the fitted coefficient table to verify replay against the original analysis."),
+                actionButton(ns("repro_download_script"), "Download reproducible R code"),
+                actionButton(ns("repro_download_settings"), "Download model settings"),
+                hr(),
+                fileInput(ns("repro_settings_file"), "Restore model settings",
+                          accept = c(".json", "application/json")),
+                p("First load the original data, then select a saved settings file. Review the restored model choices and click Fit Model.")
+              ),
               tabPanel("Table 1",
                 uiOutput(ns("show_table1"))
               ),
@@ -2578,8 +3075,10 @@ results_ui <- function(id) {
                                class = "btn-primary"),
                   actionButton(ns("download_txt"), "Download as Text",
                                class = "btn-outline-primary"),
-                  actionButton(ns("download_word"), "Download as Word",
-                               class = "btn-outline-primary")
+                  actionButton(ns("download_word"), "Download editable Word (.docx)",
+                               class = "btn-outline-primary"),
+                  actionButton(ns("download_model_csv"), "Download regression CSV", class="btn-outline-primary"),
+                  actionButton(ns("download_table_csv"), "Download Table 1 CSV", class="btn-outline-primary")
                 )
               )
             )
@@ -2594,10 +3093,57 @@ results_server <- function(id, shared) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
 
+    active_repro <- function() {
+      res <- shared$model_result
+      if (is.null(res$repro_spec) || is.null(shared$data))
+        stop("Fit a model before exporting its settings or code")
+      qs_repro_validate(res$repro_spec, shared$data)
+    }
+
+    repro_error <- function(e) showNotification(conditionMessage(e), type = "error", duration = 10)
+    observeEvent(input$repro_download_settings, {
+      tryCatch({
+        spec <- active_repro()
+        session$sendCustomMessage("downloadTextFile", list(
+          filename = "quickstats-model-settings.json",
+          content = as.character(qs_repro_settings(spec, shared$data))
+        ))
+      }, error = repro_error)
+    })
+
+    observeEvent(input$repro_download_script, {
+      tryCatch({
+        spec <- active_repro()
+        res <- shared$model_result
+        versions <- vapply(intersect(c("broom", "sandwich", "lmtest", "MASS", "survival",
+                                     "nlme", "lme4", "readxl", "haven"), loadedNamespaces()),
+                           function(name) paste(name, as.character(utils::packageVersion(name))),
+                           character(1))
+        expected <- list(n = n_obs_used(res$fit), tidy = res$tidy, binary_risks = res$binary_risks)
+        lines <- qs_repro_script(spec, shared$data, character(), expected, versions)
+        session$sendCustomMessage("downloadTextFile", list(
+          filename = "quickstats-analysis.R", content = paste0(paste(lines, collapse = "\n"), "\n")
+        ))
+      }, error = repro_error)
+    })
+
+    observeEvent(input$repro_settings_file, {
+      tryCatch({
+        if (is.null(shared$data)) stop("Load the original data before restoring model settings")
+        file <- input$repro_settings_file
+        if (!isTRUE(file$size <= 1024^2)) stop("Settings file is too large")
+        spec <- qs_repro_read(paste(readLines(file$datapath, encoding = "UTF-8", warn = FALSE),
+                                    collapse = "\n"), shared$data)
+        shared$restore_spec <- spec
+        showNotification("Model settings loaded. Go to Regression Model to review and fit.",
+                         type = "message")
+      }, error = repro_error)
+    })
+
     output$show_table1 <- renderUI({
       # Show the exact same table HTML that was generated in Step 3
       html <- shared$table1_html
-      if (!is.null(html) && nchar(html) > 0) return(HTML(html))
+      if (!is.null(html) && nchar(html) > 0) return(tagList(HTML(html), qs_binary_risks_html(shared$model_result$binary_risks)))
       # Fallback: render from data frame
       tbl <- shared$table1
       if (is.null(tbl)) return(p(class = "text-muted", "No Table 1 generated yet. Go to Step 3."))
@@ -2700,6 +3246,7 @@ results_server <- function(id, shared) {
         model_label <- switch(res$type,
           "lm" = "Linear regression (OLS)",
           "glm" = "Logistic regression (binomial, logit link)",
+          "riskratio" = "Modified-Poisson regression with robust inference",
           "poisson" = "Poisson regression (log link)",
           "negbin" = "Negative binomial regression (log link)",
           "cox" = "Cox proportional hazards regression",
@@ -2805,7 +3352,7 @@ results_server <- function(id, shared) {
 
       if (!is.null(manifest$table1)) {
         items <- c(items, list(
-          p(strong("Table 1:"), "Descriptive statistics generated via gtsummary.")
+          p(strong("Table 1:"), "Descriptive statistics generated in QuickStats.")
         ))
       }
 
@@ -3126,6 +3673,7 @@ results_server <- function(id, shared) {
           "lm" = "Multivariable linear regression was used to estimate regression coefficients with 95% confidence intervals.",
           "glm" = "Multivariable logistic regression was used to estimate odds ratios (ORs) with 95% confidence intervals.",
           "poisson" = "Multivariable Poisson regression was used to estimate incidence rate ratios (IRRs) with 95% confidence intervals.",
+          "riskratio" = "Modified-Poisson regression with robust standard errors estimated risk ratios and 95% confidence intervals for the binary outcome.",
           "negbin" = "Multivariable negative binomial regression was used to estimate incidence rate ratios (IRRs) with 95% confidence intervals, allowing for overdispersion.",
           "cox" = "Cox proportional hazards regression was used to estimate hazard ratios (HRs) with 95% confidence intervals.",
           "lmer" = if (is_binary_mixed) {
@@ -3136,24 +3684,20 @@ results_server <- function(id, shared) {
           "")
         parts <- c(parts, model_desc)
 
-        # Missing data handling
-        if (!is.null(n_model) && !is.null(shared$data)) {
-          n_total <- nrow(shared$data)
-          n_dropped <- n_total - n_model
-          n_ev <- n_events_of(res$fit)
-          events_text <- if (!is.null(n_ev)) paste0(" (", n_ev, " events)") else ""
-          if (n_dropped > 0) {
-            parts <- c(parts, paste0(
-              "Complete case analysis was used; ", n_dropped, " observations (",
-              round(100 * n_dropped / n_total, 1),
-              "%) were excluded due to missing data, yielding an analytical sample of ",
-              n_model, " observations", events_text, "."))
-          } else {
-            parts <- c(parts, paste0(
-              "There were no missing data in the analytical variables; all ",
-              n_model, " observations were included", events_text, "."))
-          }
-        }
+        pinfo <- res$population
+        spec <- res$repro_spec
+        if (!is.null(pinfo)) parts <- c(parts,sprintf(
+          "Of %d input rows, %d met the eligibility rules; %d eligible rows were incomplete for this model, and %d were analysed.",
+          pinfo$n_input,pinfo$n_eligible,pinfo$n_eligible-pinfo$n_complete,pinfo$n_used))
+        if (length(spec$event) && nzchar(spec$event))
+          parts <- c(parts,paste0("The event was coded as ",spec$event,"."))
+        if (res$type %in% c("poisson","negbin") && length(spec$offset_var) && nzchar(spec$offset_var))
+          parts <- c(parts,paste0("Log exposure time (",spec$offset_var,", ",spec$offset_unit,") was included as an offset."))
+        if (isTRUE(res$used_robust_se) && isTRUE(spec$robust_se) &&
+            length(spec$cluster_var) && nzchar(spec$cluster_var))
+          parts <- c(parts,paste0("Inference used cluster-robust standard errors by ",spec$cluster_var,"."))
+        if (!is.null(res$binary_risks))
+          parts <- c(parts,"Adjusted absolute risks were standardised to the analysed sample using a separate logistic model.")
 
         # AIC/BIC
         tryCatch({
@@ -3309,6 +3853,10 @@ results_server <- function(id, shared) {
         html <- paste0(html, '<h2>', htmltools::htmlEscape(table2_title), '</h2>',
                         regression_html, fit_stats_html)
       }
+
+      if (!is.null(shared$model_result$binary_risks))
+        html <- paste0(html,
+                                  as.character(qs_binary_risks_html(shared$model_result$binary_risks)))
 
       # Plots section — one figure per image. For the PDF export figures are
       # excluded here and appended as native jsPDF pages instead (html2canvas
@@ -3475,6 +4023,15 @@ results_server <- function(id, shared) {
         lines <- c(lines, "")
       }
 
+      risk <- shared$model_result$binary_risks
+      if (!is.null(risk)) {
+        lines <- c(lines, "", "Observed binary risks (fitted sample):",
+                   capture.output(print(risk$observed, row.names = FALSE)), risk$warning)
+        if (!is.null(risk$adjusted)) lines <- c(lines, "",
+          "Logistic standardised risks and differences (robust 95% confidence intervals):",
+          capture.output(print(risk$adjusted, row.names = FALSE)),
+          capture.output(print(risk$contrasts, row.names = FALSE)))
+      }
       paste(lines, collapse = "\n")
     }
 
@@ -3508,18 +4065,37 @@ results_server <- function(id, shared) {
         list(content = text_content, filename = "analysis_report.txt"))
     })
 
-    # Download as Word (HTML with Word MIME type)
     observeEvent(input$download_word, {
-      html_report <- generate_html_report()
-      # Wrap with Word-compatible XML namespace header
-      word_header <- paste0(
-        '<html xmlns:o="urn:schemas-microsoft-com:office:office" ',
-        'xmlns:w="urn:schemas-microsoft-com:office:word" ',
-        'xmlns="http://www.w3.org/TR/REC-html40">',
-        '<head><meta charset="utf-8"></head><body>')
-      word_content <- paste0(word_header, html_report, '</body></html>')
       session$sendCustomMessage("downloadWordFile",
-        list(content = word_content, filename = "analysis_report.doc"))
+        list(content = generate_html_report(), filename = "analysis_report.docx"))
+    })
+
+    send_csv <- function(d, filename) {
+      if (is.null(d) || !nrow(d)) {
+        showNotification("Generate this table before downloading it.", type = "warning")
+        return()
+      }
+      session$sendCustomMessage("downloadTextFile",
+        list(content = publication_csv(d), filename = filename))
+    }
+    observeEvent(input$download_model_csv, {
+      res <- shared$model_result
+      d <- res$tidy
+      if (!is.null(d)) {
+        # Preserve unrounded coefficient estimates, SEs and CIs. Derived
+        # ratios are recomputed rather than using the rounded display columns.
+        if ("OR_HR" %in% names(d)) {
+          d$effect_ratio <- exp(d$estimate)
+          d$effect_ratio_ci_low <- exp(d$conf.low)
+          d$effect_ratio_ci_high <- exp(d$conf.high)
+          d[c("OR_HR", "ci_lower", "ci_upper")] <- NULL
+        }
+        d$model_type <- res$type
+      }
+      send_csv(d, "regression_results.csv")
+    })
+    observeEvent(input$download_table_csv, {
+      send_csv(shared$table1, "table_1.csv")
     })
   })
 }
@@ -3682,17 +4258,121 @@ ui <- fluidPage(
         URL.revokeObjectURL(a.href);
       });
 
-      // Download as Word (.doc) file
-      Shiny.addCustomMessageHandler('downloadWordFile', function(msg) {
-        var blob = new Blob([msg.content], {type: 'application/msword'});
-        var a = document.createElement('a');
+      // Open XML document with native Word paragraphs/tables and embedded PNGs.
+      // No dependencies, uploads or HTML compatibility mode.
+      function qsBuildDocx(html) {
+        const enc = new TextEncoder(), entries = [];
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const ns = 'http://schemas.openxmlformats.org/';
+        const rel = ns + 'officeDocument/2006/relationships';
+        const pkg = ns + 'package/2006/';
+        const xml = s => String(s).replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]/g, '').replace(/[&<>\"']/g, c =>
+          ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;', \"'\":'&apos;'})[c]);
+        const p = (s,bold) => '<w:p><w:r>' + (bold ? '<w:rPr><w:b/></w:rPr>' : '') +
+          '<w:t xml:space=\"preserve\">' + xml(s) + '</w:t></w:r></w:p>';
+        const media = [];
+        function image(el) {
+          const src = el.getAttribute('src') || '';
+          if (!/^data:image\\/png;base64,[A-Za-z0-9+/=]+$/.test(src)) return '';
+          const bin = Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0));
+          if (bin.length < 24 || bin[0] !== 137) return '';
+          const view = new DataView(bin.buffer);
+          const width = view.getUint32(16), height = view.getUint32(20);
+          if (!width || !height) return '';
+          const scale = Math.min(5486400 / width, 5486400 / height);
+          const x = Math.floor(width * scale), y = Math.floor(height * scale);
+          const id = media.push(bin);
+          const extent = ' cx=\"' + x + '\" cy=\"' + y + '\"';
+          return '<w:p><w:r><w:drawing><wp:inline><wp:extent' + extent +
+            '/><wp:docPr id=\"' + id + '\" name=\"Figure ' + id + '\"/><a:graphic><a:graphicData uri=\"' +
+            ns + 'drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"Figure ' + id +
+            '\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId' + id +
+            '\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext' +
+            extent + '/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>' +
+            '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+        }
+        function block(node) {
+          if (node.nodeType === 3) return node.textContent.trim() ? p(node.textContent, false) : '';
+          const tag = node.tagName;
+          if (tag === 'IMG') return image(node);
+          if (tag === 'TABLE') {
+            const rows = Array.from(node.rows);
+            const count = Math.max(1, ...rows.map(row => Array.from(row.cells).reduce((n,c) => n + c.colSpan, 0)));
+            const borders = ['top','left','bottom','right','insideH','insideV'].map(side =>
+              '<w:' + side + ' w:val=\"single\" w:sz=\"4\" w:color=\"CCCCCC\"/>').join('');
+            return '<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>' + borders +
+              '</w:tblBorders></w:tblPr><w:tblGrid>' + '<w:gridCol/>'.repeat(count) + '</w:tblGrid>' +
+              rows.map(row => '<w:tr>' + Array.from(row.cells).map(cell =>
+                '<w:tc>' + (cell.colSpan > 1 ? '<w:tcPr><w:gridSpan w:val=\"' + cell.colSpan + '\"/></w:tcPr>' : '') +
+                p(cell.textContent.trim(),cell.tagName === 'TH') + '</w:tc>').join('') + '</w:tr>').join('') + '</w:tbl>';
+          }
+          if (/^H[1-6]$/.test(tag)) return p(node.textContent.trim(), true);
+          if (['P','LI','PRE','FIGCAPTION'].includes(tag) && !node.querySelector('img')) {
+            return node.textContent.trim().split(/\\n+/).map(t => p(t,false)).join('');
+          }
+          if (['STYLE','SCRIPT'].includes(tag)) return '';
+          return Array.from(node.childNodes || []).map(block).join('');
+        }
+        const body = block(doc.body);
+        const add = (name,data) => entries.push([enc.encode(name), typeof data === 'string' ? enc.encode(data) : data]);
+        add('[Content_Types].xml', '<Types xmlns=\"' + pkg + 'content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>');
+        add('_rels/.rels', '<Relationships xmlns=\"' + pkg + 'relationships\"><Relationship Id=\"rId1\" Type=\"' + rel + '/officeDocument\" Target=\"word/document.xml\"/></Relationships>');
+        add('word/document.xml', '<w:document xmlns:w=\"' + ns + 'wordprocessingml/2006/main\" xmlns:r=\"' + rel +
+          '\" xmlns:wp=\"' + ns + 'drawingml/2006/wordprocessingDrawing\" xmlns:a=\"' + ns + 'drawingml/2006/main\" xmlns:pic=\"' +
+          ns + 'drawingml/2006/picture\"><w:body>' + body + '<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr></w:body></w:document>');
+        if (media.length) {
+          add('word/_rels/document.xml.rels', '<Relationships xmlns=\"' + pkg + 'relationships\">' + media.map((_,i) =>
+            '<Relationship Id=\"rId' + (i+1) + '\" Type=\"' + rel + '/image\" Target=\"media/image' + (i+1) + '.png\"/>').join('') + '</Relationships>');
+          media.forEach((bin,i) => add('word/media/image' + (i+1) + '.png',bin));
+        }
+        // ZIP store (PKZIP). Chunked Blob avoids a second full-size JS buffer.
+        const crcTable = Uint32Array.from({length:256}, (_,n) => {
+          for(let k=0; k<8; k++) n = (n >>> 1) ^ ((n & 1) ? 0xEDB88320 : 0);
+          return n >>> 0;
+        });
+        const chunks = [], central = [];
+        let offset = 0, size = 0;
+        for (const [name,data] of entries) {
+          let crc = 0xFFFFFFFF;
+          for(const b of data) crc = (crc >>> 8) ^ crcTable[(crc ^ b) & 255];
+          crc = (crc ^ 0xFFFFFFFF) >>> 0;
+          const local = new Uint8Array(30), c = new Uint8Array(46);
+          const l = new DataView(local.buffer), d = new DataView(c.buffer);
+          l.setUint32(0,0x04034b50,true); l.setUint16(4,20,true); l.setUint16(12,33,true);
+          l.setUint32(14,crc,true); l.setUint32(18,data.length,true); l.setUint32(22,data.length,true); l.setUint16(26,name.length,true);
+          d.setUint32(0,0x02014b50,true); d.setUint16(4,20,true); d.setUint16(6,20,true); d.setUint16(14,33,true);
+          d.setUint32(16,crc,true); d.setUint32(20,data.length,true); d.setUint32(24,data.length,true); d.setUint16(28,name.length,true); d.setUint32(42,offset,true);
+          chunks.push(local,name,data); central.push(c,name);
+          offset += local.length + name.length + data.length; size += c.length + name.length;
+        }
+        const end = new Uint8Array(22), d = new DataView(end.buffer);
+        d.setUint32(0,0x06054b50,true); d.setUint16(8,entries.length,true); d.setUint16(10,entries.length,true);
+        d.setUint32(12,size,true); d.setUint32(16,offset,true);
+        return new Blob([...chunks,...central,end], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+      }
+
+      function qsDownloadPublication(blob,filename) {
+        const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = msg.filename || 'report.doc';
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+      Shiny.addCustomMessageHandler('downloadWordFile', msg => {
+        try {
+          qsDownloadPublication(qsBuildDocx(msg.content), msg.filename);
+        } catch (e) {
+          console.error(e);
+          alert('Could not generate the editable Word document.');
+        }
       });
+      Shiny.addCustomMessageHandler('downloadPublicationPDF', msg => {
+        const bytes = Uint8Array.from(atob(msg.data), c => c.charCodeAt(0));
+        qsDownloadPublication(new Blob([bytes], {type:'application/pdf'}), msg.filename);
+      });
+
 
       // Update report textarea
       Shiny.addCustomMessageHandler('updateReportText', function(msg) {

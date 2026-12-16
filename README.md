@@ -69,7 +69,7 @@ Import your dataset in **CSV, Excel (.xlsx), Stata (.dta), SPSS (.sav), SAS (.sa
 - Review all tables and plots in one place
 - **Download as PDF** — full report with tables and figures saved as a PDF file
 - **Download as Text** (.txt) — plain text report for easy sharing or archiving
-- **Download as Word** (.doc) — complete report with tables and embedded plots
+- **Download as Word** (.docx) — editable report tables and embedded plots
 - **Copy to clipboard** — paste tables directly into Word or Google Docs as formatted HTML
 <img width="1890" height="524" alt="image" src="https://github.com/user-attachments/assets/a67c1d1a-0e60-4f55-b8e6-f495f7896d07" />
 <img width="1815" height="1021" alt="image" src="https://github.com/user-attachments/assets/5e5833d2-3151-407d-83a5-ed7f1d3d90cc" />
@@ -82,7 +82,14 @@ Additional features:
 - Automatic generation of plots depending on model chosen. For example, survival plots with option to stratify if you choose Cox model 
 - **Exposure vs outcome** scatter plots with regression lines
 - Automatic confidence intervals and exponentiation for logistic/Cox models
-- Complete-case analysis with transparent missing data reporting
+- Complete-case analysis with eligibility filters and analysed denominators, events and clusters by group
+- **Save and compare two fits:** compare the original fits, or refit both on the same complete rows; the comparison preview does not replace the original fits
+- **Reproduce a model:** save reloadable JSON settings and a standalone R script that verifies the fit against the original results; bring the original data file separately
+- **Binary outcome risks:** modified-Poisson risk ratios with robust uncertainty, plus observed risks and optionally logistic-standardised risks and risk differences on the same rows
+- **Exposure time:** add a positive exposure-time offset for Poisson and negative binomial models; report the selected time unit
+- **Trial Table 1:** show denominators and missing counts by arm, choose the summary for each continuous variable, and omit baseline significance tests
+- **Kaplan–Meier:** export the curve with numbers at risk, and inspect survival estimates and confidence intervals at selected times
+- **Publication files:** export regression or Table 1 CSVs and download a selected figure as vector PDF
 
 ---
 
@@ -122,3 +129,17 @@ Completely free statistical analysis tool
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Feature validation
+
+Native R tests are listed in [the CI workflow](.github/workflows/ci.yml). They use synthetic data,
+including known denominators, events, cluster counts, count rates, risk sets and replayable fits.
+Run the browser acceptance test with Playwright Chromium. Serve the local build
+with `python tests/serve_shinylive.py`, then run `node tests/validate_roadmap_browser.js`.
+Optional variables: `QUICKSTATS_URL`, `CHROMIUM_PATH` and `QUICKSTATS_BROWSER_OUT`.
+The test uses `unzip`, `pdfinfo` and `pdftotext` to check downloaded files.
+
+Additional WebR libraries come from the [R 4.4 WebR repository](https://repo.r-wasm.org/bin/emscripten/contrib/4.4/),
+with exact versions and SHA-256 sums in [the dependency lock](tests/webr-added-dependencies.tsv).
+These are standard CRAN packages; the source for each package is available from its
+CRAN package page and source archive.

@@ -208,6 +208,13 @@ keep_packages <- c(
   "metadata.rds"
 )
 
+# Preserve dependencies locked for repeatable browser builds.
+dependency_lock <- file.path("tests", "webr-added-dependencies.tsv")
+if (file.exists(dependency_lock)) {
+  locked <- read.delim(dependency_lock, stringsAsFactors = FALSE)
+  keep_packages <- union(keep_packages, locked$package)
+}
+
 if (dir.exists(pkg_dir)) {
   all_items <- list.files(pkg_dir)
   to_remove <- setdiff(all_items, keep_packages)
