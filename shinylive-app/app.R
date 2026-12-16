@@ -347,18 +347,19 @@ km_add_risk_table <- function(plot, fit, strata_var) {
   }
   g <- ggplot2::ggplotGrob(plot)
   last <- nrow(g)
-  g <- gtable::gtable_add_rows(g, grid::unit(nrow(cells) * 12 + 4, "pt"))
+  # Separate layout rows prevent clipping or overpainting in PNG and PDF.
+  g <- gtable::gtable_add_rows(g, grid::unit(rep(13, nrow(cells)), "pt"))
   x <- c(0.04, seq(0.36, 0.94, length.out = length(times)))
   for (i in seq_len(nrow(cells))) {
-    y <- grid::unit((nrow(cells) - i + 0.55) * 12, "pt")
     label <- if (nchar(cells[i, 1]) > 25L)
       paste0(substr(cells[i, 1], 1, 22), "...") else cells[i, 1]
     row <- grid::grobTree(
-      grid::textGrob(label, x = grid::unit(x[1], "npc"), y = y, just = "left",
+      grid::textGrob(label, x = grid::unit(x[1], "npc"), just = "left",
         gp = grid::gpar(fontsize = 8, fontface = if (i == 1L) "bold" else "plain")),
-      grid::textGrob(cells[i, -1], x = grid::unit(x[-1], "npc"), y = y,
+      grid::textGrob(cells[i, -1], x = grid::unit(x[-1], "npc"),
         gp = grid::gpar(fontsize = 8, fontface = if (i == 1L) "bold" else "plain")))
-    g <- gtable::gtable_add_grob(g, row, t = last + 1L, l = 1L, r = ncol(g))
+    g <- gtable::gtable_add_grob(g, row, t = last + i, l = 1L, r = ncol(g),
+      name = paste0("km-risk-row-", i), clip = "off")
   }
   g
 }
@@ -397,47 +398,68 @@ build_km_figure <- function(fit, variable) {
 okabe_ito <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7",
                "#E69F00", "#56B4E9", "#F0E442", "#999999")
 
-#' Publication-style forest plot. Estimates render as an aligned text column
-#' in a reserved zone to the right of the widest whisker, so labels can never
-#' overlap the error bars. Ratio estimates (OR/HR/IRR) use a log scale so
-#' e.g. 0.5 and 2.0 sit equidistant from the reference line.
-#' plot_df needs columns: term, est, lo, hi.
+# Readable estimates without rounding small nonzero values to zero.
+qs_plot_number <- function(x) {
+  ifelse(x != 0 & (abs(x) < 0.005 | abs(x) >= 10000),
+         formatC(x, digits = 2, format = "e"), formatC(x, digits = 2, format = "f"))
+}
+
+# Forest plot: reserve a separate margin for the numerical summary so it
+# never changes the range of the effect axis or overlays an interval.
 build_forest_plot <- function(plot_df, title, x_label, ref_line = 1,
                               log_scale = TRUE) {
-  plot_df$term <- factor(plot_df$term, levels = rev(plot_df$term))
-  plot_df$label <- paste0(format(round(plot_df$est, 2), trim = TRUE), " [",
-                          format(round(plot_df$lo, 2), trim = TRUE), ", ",
-                          format(round(plot_df$hi, 2), trim = TRUE), "]")
-  if (log_scale) {
-    lmin <- log(min(c(plot_df$lo, ref_line), na.rm = TRUE))
-    lmax <- log(max(c(plot_df$hi, ref_line), na.rm = TRUE))
-    span <- max(lmax - lmin, 0.5)
-    plot_df$x_lab <- exp(lmax + 0.08 * span)
-    x_limits <- c(exp(lmin - 0.05 * span), exp(lmax + 0.62 * span))
-  } else {
-    rmin <- min(c(plot_df$lo, ref_line), na.rm = TRUE)
-    rmax <- max(c(plot_df$hi, ref_line), na.rm = TRUE)
-    span <- max(rmax - rmin, 1e-6)
-    plot_df$x_lab <- rmax + 0.08 * span
-    x_limits <- c(rmin - 0.05 * span, rmax + 0.62 * span)
+  ok <- is.finite(plot_df$est) & is.finite(plot_df$lo) & is.finite(plot_df$hi) &
+    plot_df$lo <= plot_df$hi
+  if (log_scale) ok <- ok & plot_df$est > 0 & plot_df$lo > 0 & plot_df$hi > 0
+  n_bad <- sum(!ok)
+  plot_df <- plot_df[ok, , drop = FALSE]
+  if (!nrow(plot_df)) return(ggplot2::ggplot() + ggplot2::theme_void() +
+    ggplot2::labs(title = title, subtitle = "No estimates with finite confidence limits to display."))
+  plot_df$row <- rev(seq_len(nrow(plot_df)))
+  terms <- vapply(as.character(plot_df$term), function(x) {
+    # Allow wrapped natural-language levels and long compact column names.
+    x <- gsub("([_:.])", "\\1 ", x)
+    paste(strwrap(x, width = 24L), collapse = "\n")
+  }, character(1))
+  plot_df$label <- paste0("  ", qs_plot_number(plot_df$est), "  [",
+                          qs_plot_number(plot_df$lo), ", ", qs_plot_number(plot_df$hi), "]")
+  limits <- range(c(plot_df$lo, plot_df$hi, plot_df$est, ref_line))
+  if (diff(limits) == 0) {
+    if (log_scale) limits <- ref_line * c(0.8, 1.25) else limits <- ref_line + c(-1, 1) * 0.01
   }
-  p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = est, y = term)) +
-    ggplot2::geom_vline(xintercept = ref_line, linetype = "dashed", color = "grey55") +
-    ggplot2::geom_errorbarh(ggplot2::aes(xmin = lo, xmax = hi),
-                            height = 0.22, color = "#4e79a7", linewidth = 0.8) +
-    ggplot2::geom_point(size = 3.2, color = "#4e79a7") +
-    ggplot2::geom_text(ggplot2::aes(x = x_lab, label = label),
-                       hjust = 0, size = 3.1, color = "grey15") +
-    ggplot2::labs(title = title, x = x_label, y = "") +
-    ggplot2::theme_minimal(base_size = 13) +
-    ggplot2::theme(panel.grid.major.y = ggplot2::element_blank(),
-                   plot.title = ggplot2::element_text(face = "bold", size = 13),
-                   plot.title.position = "plot")
-  if (log_scale) {
-    p + ggplot2::scale_x_log10(limits = x_limits)
+  marks <- if (n_bad) paste(n_bad, "non-estimable interval(s) omitted.") else NULL
+  p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = est, y = row)) +
+    ggplot2::geom_vline(xintercept = ref_line, linetype = "dashed", color = "grey42", linewidth = 0.35) +
+    ggplot2::geom_errorbar(ggplot2::aes(xmin = lo, xmax = hi),
+                          orientation = "y", width = 0.24, color = "#124761", linewidth = 0.55) +
+    ggplot2::geom_point(shape = 15, size = 2.4, color = "#124761") +
+    ggplot2::geom_text(ggplot2::aes(label = label), x = Inf, hjust = 0,
+                       size = 2.9, color = "grey10", family = "mono") +
+    ggplot2::annotate("text", x = Inf, y = max(plot_df$row) + 0.47,
+                      label = "  Estimate [95% CI]", hjust = 0,
+                      size = 2.8, fontface = "bold", family = "mono", color = "grey20") +
+    ggplot2::scale_y_continuous(breaks = plot_df$row, labels = terms,
+                               expand = ggplot2::expansion(add = c(0.55, 0.65))) +
+    ggplot2::coord_cartesian(clip = "off") +
+    ggplot2::labs(title = title, x = x_label, y = NULL, caption = marks) +
+    ggplot2::theme_minimal(base_size = 11) +
+    ggplot2::theme(panel.grid.major.y = ggplot2::element_line(color = "grey92", linewidth = 0.28),
+                   panel.grid.minor = ggplot2::element_blank(),
+                   axis.text = ggplot2::element_text(color = "grey15"),
+                   axis.text.y = ggplot2::element_text(size = 9, lineheight = 0.93),
+                   axis.line.x = ggplot2::element_line(color = "grey45", linewidth = 0.3),
+                   plot.title = ggplot2::element_text(face = "bold", size = 12),
+                   plot.title.position = "plot",
+                   plot.margin = ggplot2::margin(12, max(102, 22 + 5.1 * max(nchar(plot_df$label))), 12, 10))
+  p <- if (log_scale) {
+    p + ggplot2::scale_x_log10(limits = limits, expand = ggplot2::expansion(mult = 0.075),
+                              breaks = scales::breaks_log(n = 5))
   } else {
-    p + ggplot2::scale_x_continuous(limits = x_limits)
+    p + ggplot2::scale_x_continuous(limits = limits, expand = ggplot2::expansion(mult = 0.075))
   }
+  extra <- sum(nchar(gsub("[^\n]", "", terms)))
+  attr(p, "qs_plot_height") <- min(6, max(3.2, 1.35 + 0.25 * nrow(plot_df) + 0.12 * extra))
+  p
 }
 
 #' AUC with Hanley-McNeil 95% CI, computed from predicted probabilities and a
@@ -481,6 +503,80 @@ estimate_description <- function(model_type, binary_mixed = FALSE) {
     "lmer" = if (isTRUE(binary_mixed)) "Odds ratios from mixed-effects logistic regression"
              else "Mixed-effects linear regression coefficients",
     model_type)
+}
+
+# Render from the saved fit, independent of Shiny tab visibility or render order.
+qs_regression_title <- function(res) {
+  n <- res$population$n_used
+  if (is.null(n)) n <- n_obs_used(res$fit)
+  paste0("Table 2. ", estimate_description(res$type, isTRUE(res$is_binary_mixed)),
+         " (N = ", n, ")")
+}
+
+qs_regression_table_html <- function(res, id = NULL, include_title = TRUE) {
+  if (is.null(res)) return("")
+  # Format table — unname all numeric columns to avoid c(name=value) display
+  display_df <- res$tidy
+  display_df$term <- as.character(display_df$term)
+  display_df$estimate <- unname(round(as.numeric(display_df$estimate), 2))
+  display_df$std.error <- unname(round(as.numeric(display_df$std.error), 2))
+  display_df$statistic <- unname(round(as.numeric(display_df$statistic), 2))
+  display_df$p.value <- ifelse(as.numeric(display_df$p.value) < 0.001, "<0.001",
+                               as.character(round(as.numeric(display_df$p.value), 3)))
+  if ("OR_HR" %in% names(display_df))
+    display_df$OR_HR <- unname(round(as.numeric(display_df$OR_HR), 2))
+  if ("ci_lower" %in% names(display_df))
+    display_df$ci_lower <- unname(round(as.numeric(display_df$ci_lower), 2))
+  if ("ci_upper" %in% names(display_df))
+    display_df$ci_upper <- unname(round(as.numeric(display_df$ci_upper), 2))
+  if ("conf.low" %in% names(display_df))
+    display_df$conf.low <- unname(round(as.numeric(display_df$conf.low), 2))
+  if ("conf.high" %in% names(display_df))
+    display_df$conf.high <- unname(round(as.numeric(display_df$conf.high), 2))
+
+  # For exponentiated models (glm/cox/binary lmer), use ci_lower/ci_upper (OR/HR scale)
+  # and DROP the raw log-odds conf.low/conf.high to avoid duplicate CI columns
+  is_exp <- is_exp_model(res$type) ||
+            (res$type == "lmer" && isTRUE(res$is_binary_mixed))
+  if (is_exp && "ci_lower" %in% names(display_df)) {
+    display_df$conf.low <- NULL
+    display_df$conf.high <- NULL
+  }
+
+  # Rename columns for publication
+  if ("ci_lower" %in% names(display_df)) {
+    names(display_df)[names(display_df) == "ci_lower"] <- "CI Lower"
+    names(display_df)[names(display_df) == "ci_upper"] <- "CI Upper"
+  } else if ("conf.low" %in% names(display_df)) {
+    names(display_df)[names(display_df) == "conf.low"] <- "CI Lower"
+    names(display_df)[names(display_df) == "conf.high"] <- "CI Upper"
+  }
+  if ("OR_HR" %in% names(display_df)) {
+    or_label <- exp_label(res$type)
+    names(display_df)[names(display_df) == "OR_HR"] <- or_label
+  }
+  names(display_df)[names(display_df) == "term"] <- "Term"
+  names(display_df)[names(display_df) == "estimate"] <- "Estimate"
+  names(display_df)[names(display_df) == "std.error"] <- "Std. Error"
+  names(display_df)[names(display_df) == "statistic"] <- "Statistic"
+  names(display_df)[names(display_df) == "p.value"] <- "P-value"
+
+  # Reorder columns: Term, Estimate immediately before CI, P-value after CI
+  if (is_exp) {
+    or_label <- exp_label(res$type)
+    desired_order <- c("Term", "Estimate", or_label,
+                       "CI Lower", "CI Upper", "P-value", "Std. Error", "Statistic")
+  } else {
+    desired_order <- c("Term", "Estimate",
+                       "CI Lower", "CI Upper", "P-value", "Std. Error", "Statistic")
+  }
+  # Keep only columns that exist, in the desired order
+  desired_order <- desired_order[desired_order %in% names(display_df)]
+  # Add any remaining columns not in the desired order
+  remaining <- setdiff(names(display_df), desired_order)
+  display_df <- display_df[, c(desired_order, remaining), drop = FALSE]
+  title <- if (include_title) qs_regression_title(res)
+  df_to_html_table(display_df, title = title, id = id)
 }
 
 #' Translate common R model-fitting errors into plain language for
@@ -547,10 +643,34 @@ publication_csv <- function(df) {
   paste0(paste(out, collapse = "\r\n"), "\r\n")
 }
 
+publication_plot_height <- function(plot) {
+  if (inherits(plot, "gtable")) return(5.625)
+  h <- attr(plot, "qs_plot_height")
+  if (is.numeric(h) && length(h) == 1L && is.finite(h)) return(h)
+  3.75
+}
+
+# Raster exports are drawn on a physical 6-inch device at 600 dpi, never
+# enlarged from the preview bitmap. Receivers place at the same print size.
+publication_png <- function(plot) {
+  path <- tempfile(fileext = ".png")
+  on.exit(unlink(path), add = TRUE)
+  grDevices::png(path, width = 6, height = publication_plot_height(plot),
+                 units = "in", res = 600, bg = "white")
+  dev <- grDevices::dev.cur()
+  on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
+  if (inherits(plot, "ggplot")) print(plot) else {
+    grid::grid.newpage()
+    grid::grid.draw(plot)
+  }
+  grDevices::dev.off(dev)
+  readBin(path, "raw", n = file.info(path)$size)
+}
+
 publication_vector_pdf <- function(plot) {
   path <- tempfile(fileext = ".pdf")
   on.exit(unlink(path), add = TRUE)
-  grDevices::pdf(path, width = 8, height = 5.5, useDingbats = FALSE)
+  grDevices::pdf(path, width = 6, height = publication_plot_height(plot), useDingbats = FALSE)
   dev <- grDevices::dev.cur()
   on.exit(if (dev %in% grDevices::dev.list()) grDevices::dev.off(dev), add = TRUE)
   if (inherits(plot, "ggplot")) print(plot) else grid::grid.draw(plot)
@@ -733,7 +853,6 @@ upload_server <- function(id, shared) {
       shared$data_epoch <- isolate(shared$data_epoch) + 1L
       shared$restore_spec <- NULL
       shared$model_result <- NULL
-      shared$model_result_html <- NULL
       shared$table1 <- NULL
       shared$table1_html <- NULL
       shared$plots <- NULL
@@ -754,7 +873,6 @@ upload_server <- function(id, shared) {
       shared$data_epoch <- isolate(shared$data_epoch) + 1L
       shared$restore_spec <- NULL
       shared$model_result <- NULL
-      shared$model_result_html <- NULL
       shared$table1 <- NULL
       shared$table1_html <- NULL
       shared$plots <- NULL
@@ -770,7 +888,6 @@ upload_server <- function(id, shared) {
       shared$data_epoch <- isolate(shared$data_epoch) + 1L
       shared$restore_spec <- NULL
       shared$model_result <- NULL
-      shared$model_result_html <- NULL
       shared$table1 <- NULL
       shared$table1_html <- NULL
       shared$plots <- NULL
@@ -1054,6 +1171,26 @@ explore_server <- function(id, shared) {
 # MODULE: Step 3 — Table 1 (Descriptive Statistics)
 # =============================================================================
 
+# Omit likely identifiers from the defaults, without blocking a deliberate
+# use (e.g. reporting by a study centre whose variable is called centre_id).
+table1_identifier_columns <- function(df) {
+  nms <- names(df)
+  normal <- tolower(gsub("[^[:alnum:]]+", "_",
+                         gsub("([a-z0-9])([A-Z])", "\\1_\\2", nms)))
+  direct <- grepl("(^|_)(id|identifier|uuid|guid|mrn|nhs|email|postcode|zipcode|ssn)($|_)", normal) |
+    grepl("^(subject|participant|patient|person|respondent|record|student|pupil|user|study|row)(id|identifier|number|no|code)$", normal) |
+    grepl("^(subject|participant|patient|person|respondent|record|student|pupil|user|study|row)_(number|no|code)$", normal) |
+    grepl("^(name|full_?name|first_?name|last_?name|forename|surname|phone(_number)?|date_of_birth|dob)$", normal)
+  coded <- vapply(df, function(x) {
+    if (!(is.character(x) || is.factor(x))) return(FALSE)
+    x <- trimws(as.character(x[!is.na(x)]))
+    x <- x[nzchar(x)]
+    length(x) >= 10L && length(unique(x)) / length(x) >= 0.95 &&
+      mean(grepl("^[[:alnum:]_.@:+-]+$", x) & grepl("[0-9@]", x)) >= 0.95
+  }, logical(1))
+  nms[direct | coded]
+}
+
 table1_ui <- function(id) {
   ns <- NS(id)
   tagList(
@@ -1065,6 +1202,11 @@ table1_ui <- function(id) {
                       choices = c("Standard" = "standard", "Randomised trial baseline" = "trial")),
           checkboxGroupInput(ns("vars"), "Variables to include:",
                              choices = NULL),
+          p(class = "text-muted small",
+            "Likely identifiers are marked and not selected by default. Review your variable choices before sharing an export."),
+          checkboxInput(ns("allow_identifiers"),
+                        "Allow selected identifier-like fields in this table (may reveal individual values)",
+                        value = FALSE),
           hr(),
           selectInput(ns("by_var"), "Stratify by (optional):",
                       choices = c("(none)" = ""), selected = ""),
@@ -1102,9 +1244,12 @@ table1_server <- function(id, shared) {
     observe({
       req(shared$data)
       vars <- names(shared$data)
-      updateCheckboxGroupInput(session, "vars", choices = vars, selected = vars)
-      updateSelectInput(session, "by_var",
-                        choices = c("(none)" = "", vars))
+      identifiers <- table1_identifier_columns(shared$data)
+      choices <- setNames(vars, ifelse(vars %in% identifiers, paste0(vars, " (possible identifier)"), vars))
+      updateCheckboxGroupInput(session, "vars", choices = choices,
+                               selected = setdiff(vars, identifiers))
+      updateSelectInput(session, "by_var", choices = c("(none)" = "", choices))
+      updateCheckboxInput(session, "allow_identifiers", value = FALSE)
     })
 
     output$summary_note <- renderUI({
@@ -1137,6 +1282,13 @@ table1_server <- function(id, shared) {
       }
 
       by_var <- if (isTruthy(input$by_var)) input$by_var else NULL
+      identifiers <- intersect(table1_identifier_columns(shared$data), union(selected_vars, by_var))
+      if (length(identifiers) && !isTRUE(input$allow_identifiers)) {
+        showNotification(paste0("Possible identifier fields: ", paste(identifiers, collapse = ", "),
+                                ". Deselect them or explicitly allow identifier-like fields before generating."),
+                         type = "warning", duration = 12)
+        return()
+      }
       trial <- identical(input$preset, "trial")
       add_p <- !trial && isTRUE(input$add_p) && !is.null(by_var)
       if (trial && is.null(by_var)) {
@@ -1375,6 +1527,9 @@ table1_server <- function(id, shared) {
         if (length(tests_used) > 0L) {
           notes <- c(notes, paste0("Statistical tests: ", paste(unique(tests_used), collapse = "; "), "."))
         }
+        if (length(identifiers)) {
+          notes <- c(notes, "Possible identifier fields were included by explicit choice; review before sharing.")
+        }
         shared$table1_footnote <- paste(notes, collapse = " ")
         showNotification("Table 1 generated", type = "message")
       }, error = function(e) {
@@ -1596,9 +1751,11 @@ qs_tidy_fit <- function(result, type) {
     t$conf.high <- t$estimate+crit*t$std.error
   }
   if (is_exp_model(type) || type=="riskratio" || result$binary_mixed) {
-    t$OR_HR <- round(exp(t$estimate),3)
-    t$ci_lower <- round(exp(t$conf.low),3)
-    t$ci_upper <- round(exp(t$conf.high),3)
+    # Preserve the raw precision until display; double rounding used to make
+    # the report CI and the forest-plot CI disagree near a rounding boundary.
+    t$OR_HR <- exp(t$estimate)
+    t$ci_lower <- exp(t$conf.low)
+    t$ci_upper <- exp(t$conf.high)
   }
   t
 }
@@ -1700,12 +1857,12 @@ model_ui <- function(id) {
               hr(),
               plotOutput(ns("model_plot"), height="auto"),
               div(style = "margin-top: 10px;",
-                actionButton(ns("download_plot"), "Download Plot (PNG)",
-                             class = "btn-outline-secondary btn-sm"),
                 uiOutput(ns("vector_figure_choice")),
+                actionButton(ns("download_plot"), "Download selected figure (600 dpi PNG)",
+                             class = "btn-outline-secondary btn-sm"),
                 actionButton(ns("download_vector"), "Download selected figure (vector PDF)",
                              class = "btn-outline-secondary btn-sm"),
-                actionButton(ns("copy_plot"), "Copy Plot to Clipboard",
+                actionButton(ns("copy_plot"), "Copy selected figure (600 dpi PNG)",
                              class = "btn-outline-secondary btn-sm")
               )
             )
@@ -2027,9 +2184,6 @@ model_server <- function(id, shared) {
         }
       }
 
-      # Get analytical sample size for table title
-      n_analytical <- if (!is.null(miss_info)) miss_info$n_used else "?"
-
       # ICC banner for mixed models
       icc_banner <- NULL
       icc_info <- mixed_model_icc()
@@ -2045,71 +2199,6 @@ model_server <- function(id, shared) {
                    " (", icc_info$n_groups, " groups). ",
                    "ICC represents the proportion of total variance attributable to between-group differences.")))
       }
-
-      # Format table — unname all numeric columns to avoid c(name=value) display
-      display_df <- tidy_df
-      display_df$term <- as.character(display_df$term)
-      display_df$estimate <- unname(round(as.numeric(display_df$estimate), 2))
-      display_df$std.error <- unname(round(as.numeric(display_df$std.error), 2))
-      display_df$statistic <- unname(round(as.numeric(display_df$statistic), 2))
-      display_df$p.value <- ifelse(as.numeric(display_df$p.value) < 0.001, "<0.001",
-                                   as.character(round(as.numeric(display_df$p.value), 3)))
-      if ("OR_HR" %in% names(display_df))
-        display_df$OR_HR <- unname(round(as.numeric(display_df$OR_HR), 2))
-      if ("ci_lower" %in% names(display_df))
-        display_df$ci_lower <- unname(round(as.numeric(display_df$ci_lower), 2))
-      if ("ci_upper" %in% names(display_df))
-        display_df$ci_upper <- unname(round(as.numeric(display_df$ci_upper), 2))
-      if ("conf.low" %in% names(display_df))
-        display_df$conf.low <- unname(round(as.numeric(display_df$conf.low), 2))
-      if ("conf.high" %in% names(display_df))
-        display_df$conf.high <- unname(round(as.numeric(display_df$conf.high), 2))
-
-      # For exponentiated models (glm/cox/binary lmer), use ci_lower/ci_upper (OR/HR scale)
-      # and DROP the raw log-odds conf.low/conf.high to avoid duplicate CI columns
-      is_exp <- is_exp_model(shared$model_result$repro_spec$model_type) ||
-                (shared$model_result$repro_spec$model_type == "lmer" && mixed_model_binary())
-      if (is_exp && "ci_lower" %in% names(display_df)) {
-        display_df$conf.low <- NULL
-        display_df$conf.high <- NULL
-      }
-
-      # Rename columns for publication
-      if ("ci_lower" %in% names(display_df)) {
-        names(display_df)[names(display_df) == "ci_lower"] <- "CI Lower"
-        names(display_df)[names(display_df) == "ci_upper"] <- "CI Upper"
-      } else if ("conf.low" %in% names(display_df)) {
-        names(display_df)[names(display_df) == "conf.low"] <- "CI Lower"
-        names(display_df)[names(display_df) == "conf.high"] <- "CI Upper"
-      }
-      if ("OR_HR" %in% names(display_df)) {
-        or_label <- exp_label(shared$model_result$repro_spec$model_type)
-        names(display_df)[names(display_df) == "OR_HR"] <- or_label
-      }
-      names(display_df)[names(display_df) == "term"] <- "Term"
-      names(display_df)[names(display_df) == "estimate"] <- "Estimate"
-      names(display_df)[names(display_df) == "std.error"] <- "Std. Error"
-      names(display_df)[names(display_df) == "statistic"] <- "Statistic"
-      names(display_df)[names(display_df) == "p.value"] <- "P-value"
-
-      # Reorder columns: Term, Estimate immediately before CI, P-value after CI
-      if (is_exp) {
-        or_label <- exp_label(shared$model_result$repro_spec$model_type)
-        desired_order <- c("Term", "Estimate", or_label,
-                           "CI Lower", "CI Upper", "P-value", "Std. Error", "Statistic")
-      } else {
-        desired_order <- c("Term", "Estimate",
-                           "CI Lower", "CI Upper", "P-value", "Std. Error", "Statistic")
-      }
-      # Keep only columns that exist, in the desired order
-      desired_order <- desired_order[desired_order %in% names(display_df)]
-      # Add any remaining columns not in the desired order
-      remaining <- setdiff(names(display_df), desired_order)
-      display_df <- display_df[, c(desired_order, remaining), drop = FALSE]
-
-      # Build Table 2 title naming the estimate
-      estimate_desc <- estimate_description(shared$model_result$repro_spec$model_type, mixed_model_binary())
-      table2_title <- paste0("Table 2. ", estimate_desc, " (N = ", n_analytical, ")")
 
       offset_info <- if (shared$model_result$type %in% c("poisson","negbin") &&
           length(shared$model_result$repro_spec$offset_var) &&
@@ -2154,11 +2243,7 @@ model_server <- function(id, shared) {
         }
       }
 
-      rendered_html <- df_to_html_table(display_df, title = table2_title,
-                                          id = ns("model_results_html"))
-      # Store for reuse in Step 5
-      shared$model_result_html <- rendered_html
-      table_html <- HTML(rendered_html)
+      table_html <- HTML(qs_regression_table_html(shared$model_result, id = ns("model_results_html")))
       tagList(missing_banner, offset_info, icc_banner, auc_banner, table_html, fit_stats_banner)
     })
 
@@ -2282,9 +2367,9 @@ model_server <- function(id, shared) {
       n_diag <- if (!is.null(miss_info)) miss_info$n_used else "?"
 
       if ("OR_HR" %in% names(plot_df)) {
-        plot_df$est <- as.numeric(plot_df$OR_HR)
-        plot_df$lo <- as.numeric(plot_df$ci_lower)
-        plot_df$hi <- as.numeric(plot_df$ci_upper)
+        plot_df$est <- exp(as.numeric(plot_df$estimate))
+        plot_df$lo <- exp(as.numeric(plot_df$conf.low))
+        plot_df$hi <- exp(as.numeric(plot_df$conf.high))
         build_forest_plot(plot_df,
           title = paste0("Forest Plot - All Predictors (N = ", n_diag, ")"),
           x_label = paste0(sub("s$", "", exp_label_full(shared$model_result$repro_spec$model_type)),
@@ -2311,14 +2396,12 @@ model_server <- function(id, shared) {
       tidy_df <- model_tidy()
       if (is.null(mod) || is.null(tidy_df)) {
         shared$diagnostics_plot <- NULL
-        shared$diagnostics_plot_base64 <- NULL
         return()
       }
 
       plot_df <- tidy_df[tidy_df$term != "(Intercept)", ]
       if (nrow(plot_df) == 0) {
         shared$diagnostics_plot <- NULL
-        shared$diagnostics_plot_base64 <- NULL
         return()
       }
 
@@ -2355,21 +2438,7 @@ model_server <- function(id, shared) {
         )
       }
 
-      # Generate base64 image
-      tryCatch({
-        p <- diagnostics_forest_plot()
-        if (!is.null(p)) {
-          tmp <- tempfile(fileext = ".png")
-          grDevices::png(tmp, width = 800, height = 500, res = 120)
-          print(p)
-          grDevices::dev.off()
-          raw <- readBin(tmp, "raw", file.info(tmp)$size)
-          unlink(tmp)
-          shared$diagnostics_plot_base64 <- paste0("data:image/png;base64,", b64encode_raw(raw))
-        }
-      }, error = function(e) {
-        shared$diagnostics_plot_base64 <- NULL
-      })
+
     })
 
     # --- Plots tab: model-appropriate visualizations ---
@@ -2459,19 +2528,27 @@ model_server <- function(id, shared) {
       },error=function(e) NULL)
     })
 
-    output$km_time_results <- renderUI({
+    # Build from the current fit and inputs at export time, even when the
+    # plot tab is hidden. Use the same table in the UI and in both reports.
+    km_time_table <- reactive({
       spec <- km_plot_spec()
-      req(spec)
+      if (is.null(spec)) return(NULL)
       times <- tryCatch(km_parse_times(input$km_times), error = identity)
-      if (inherits(times, "error")) return(p(class = "text-danger", conditionMessage(times)))
+      if (inherits(times, "error")) return(times)
       if (!length(times)) return(NULL)
       d <- km_at_times(spec$fit, times, spec$variable)
       fmt <- function(x) ifelse(is.na(x), "Not available", sprintf("%.1f%%", 100 * x))
-      HTML(df_to_html_table(data.frame(Group = d$group, Time = d$time,
+      df_to_html_table(data.frame(Group = d$group, Time = d$time,
         "At risk" = d$n_risk, Survival = fmt(d$survival),
         "95% CI lower" = fmt(d$lower), "95% CI upper" = fmt(d$upper),
         check.names = FALSE), title = "Unadjusted survival estimates",
-        footnote = "Survival is not reported beyond observed follow-up in a group."))
+        footnote = "Survival is not reported beyond observed follow-up in a group.")
+    })
+    shared$km_report_time_table <- km_time_table
+    output$km_time_results <- renderUI({
+      tab <- km_time_table()
+      if (inherits(tab, "error")) return(p(class = "text-danger", conditionMessage(tab)))
+      if (!is.null(tab)) HTML(tab)
     })
 
     # The reactive that builds the list of model plots (forest, ROC, KM, ...).
@@ -2506,9 +2583,9 @@ model_server <- function(id, shared) {
         }
         plot_df <- tidy_df[tidy_df$term %in% sel, , drop = FALSE]
         if (nrow(plot_df) > 0) {
-          plot_df$est <- as.numeric(plot_df$OR_HR)
-          plot_df$lo <- as.numeric(plot_df$ci_lower)
-          plot_df$hi <- as.numeric(plot_df$ci_upper)
+          plot_df$est <- exp(as.numeric(plot_df$estimate))
+          plot_df$lo <- exp(as.numeric(plot_df$conf.low))
+          plot_df$hi <- exp(as.numeric(plot_df$conf.high))
           est_label <- exp_label_full(mtype)
           forest_p <- build_forest_plot(plot_df,
             title = paste0("Forest Plot: ", est_label, " (N = ", n_analytical, ")"),
@@ -2626,7 +2703,7 @@ model_server <- function(id, shared) {
     plot_height <- function() {
       plots <- current_plot_list()
       if (!length(plots)) return(500)
-      sum(vapply(plots,function(p) if (inherits(p,"gtable")) 750 else 500,numeric(1)))
+      sum(vapply(plots,function(p) round(publication_plot_height(p) * 800 / 6),numeric(1)))
     }
 
     output$model_plot <- renderPlot({
@@ -2786,19 +2863,12 @@ model_server <- function(id, shared) {
       })
     }
 
-    # Stacked composite (download/copy buttons)
-    get_plot_base64 <- function() {
-      p <- current_plot()
-      if (is.null(p)) return(NULL)
-      render_plot_b64(p, height = plot_height())
-    }
-
     # One image per figure — used by reports so no figure is taller than a
     # page (tall composites get sliced across PDF page boundaries)
     get_plot_base64_list <- function() {
       pl <- current_plot_list()
       if (length(pl) == 0) return(NULL)
-      out <- lapply(pl, function(p) render_plot_b64(p, height = if (inherits(p, "gtable")) 750 else 500))
+      out <- lapply(pl, function(p) render_plot_b64(p, height = round(publication_plot_height(p) * 800 / 6)))
       out <- out[!vapply(out, is.null, logical(1))]
       if (length(out) == 0) NULL else out
     }
@@ -2828,35 +2898,26 @@ model_server <- function(id, shared) {
         list(data = b64encode_raw(bytes), filename = paste0("figure_", i, ".pdf")))
     })
 
-    # Download plot as PNG
-    observeEvent(input$download_plot, {
-      p <- current_plot()
-      if (is.null(p)) {
-        showNotification("No plot to download. Select variables and fit a model first.", type = "warning")
+    # Publication renders use the live plot objects and are made on demand.
+    emit_raster <- function(action) {
+      pl <- current_plot_list()
+      i <- suppressWarnings(as.integer(input$vector_figure))
+      if (!length(pl) || length(i) != 1L || is.na(i) || i < 1L || i > length(pl)) {
+        showNotification("Fit a model and choose a figure first.", type = "warning")
         return()
       }
-      b64 <- get_plot_base64()
-      if (is.null(b64)) {
-        showNotification("Could not generate plot image.", type = "error")
-        return()
-      }
-      session$sendCustomMessage("downloadPlotPNG", list(data = b64, filename = "model_plot.png"))
-    })
-
-    # Copy plot to clipboard
-    observeEvent(input$copy_plot, {
-      p <- current_plot()
-      if (is.null(p)) {
-        showNotification("No plot to copy. Select variables and fit a model first.", type = "warning")
-        return()
-      }
-      b64 <- get_plot_base64()
-      if (is.null(b64)) {
-        showNotification("Could not generate plot image.", type = "error")
-        return()
-      }
-      session$sendCustomMessage("copyPlotToClipboard", list(data = b64))
-    })
+      tryCatch({
+        bytes <- publication_png(pl[[i]])
+        session$sendCustomMessage(action, list(data = paste0("data:image/png;base64,",
+          b64encode_raw(bytes)), filename = paste0("figure_", i, "_600dpi.png")))
+      }, error = function(e) showNotification("Could not render the 600 dpi figure.", type = "error"))
+    }
+    observeEvent(input$download_plot, emit_raster("downloadPlotPNG"))
+    observeEvent(input$copy_plot, emit_raster("copyPlotToClipboard"))
+    shared$publication_images <- function() {
+      lapply(current_plot_list(), function(plot)
+        paste0("data:image/png;base64,", b64encode_raw(publication_png(plot))))
+    }
 
     # Store per-figure base64 images for reports — re-generate once whenever
     # the plot list changes. (No invalidateLater here: a timer would re-render
@@ -3189,13 +3250,9 @@ results_server <- function(id, shared) {
     })
 
     output$show_regression <- renderUI({
-      # Show the exact same table HTML that was generated in Step 4
-      html <- shared$model_result_html
-      if (!is.null(html) && nchar(html) > 0) return(HTML(html))
-      # Fallback
       res <- shared$model_result
       if (is.null(res)) return(p(class = "text-muted", "No model fitted yet. Go to Step 4."))
-      HTML(df_to_html_table(res$tidy, title = "Regression Results"))
+      HTML(qs_regression_table_html(res))
     })
 
     # --- Analysis manifest builder ---
@@ -3651,7 +3708,7 @@ results_server <- function(id, shared) {
         n_vars <- ncol(df)
         n_miss <- sum(is.na(df))
         parts <- c(parts, paste0(
-          "The analytical dataset comprised ", n_obs, " observations across ",
+          "The input dataset comprised ", n_obs, " observations across ",
           n_vars, " variables", if (n_miss > 0) paste0(
             " (", n_miss, " missing values, ",
             round(100 * n_miss / (n_obs * n_vars), 1), "% of all cells)") else "",
@@ -3726,21 +3783,17 @@ results_server <- function(id, shared) {
         software_text <- paste0(software_text, ", using the following packages: ",
                                 paste(pkg_versions, collapse = ", "))
       }
-      software_text <- paste0(software_text, ". A two-sided p-value < 0.05 was considered statistically significant.")
+      software_text <- paste0(software_text, ".")
       parts <- c(parts, software_text)
 
       paste(parts, collapse = " ")
     }
 
-    generate_html_report <- function(include_figures = TRUE) {
-      # Use the exact same rendered HTML from the app for Table 1 and Table 2
+    generate_html_report <- function(include_figures = TRUE, publication_figures = NULL) {
+      # Table 1's rendered HTML already includes its title and footnote.
       table1_html <- ""
-      table1_title <- ""
       if (!is.null(shared$table1_html) && nchar(shared$table1_html) > 0) {
-        # Use the exact HTML rendered in Step 3
         table1_html <- shared$table1_html
-        n_t1 <- if (!is.null(shared$data)) nrow(shared$data) else "?"
-        table1_title <- paste0("Table 1. Characteristics of participants (N = ", n_t1, ")")
       } else if (!is.null(shared$table1)) {
         # Fallback: rebuild from data frame
         n_t1 <- if (!is.null(shared$data)) nrow(shared$data) else "?"
@@ -3748,49 +3801,20 @@ results_server <- function(id, shared) {
         table1_html <- df_to_html_table(shared$table1, title = table1_title)
       }
 
-      # Build regression results — use the exact HTML rendered in Step 4
-      regression_html <- ""
-      table2_title <- ""
+      # Use the same formatter as the visible table; report headings supply its title.
+      res <- shared$model_result
+      regression_html <- qs_regression_table_html(res, include_title = FALSE)
+      table2_title <- if (is.null(res)) "" else qs_regression_title(res)
       fit_stats_html <- ""
-      if (!is.null(shared$model_result_html) && nchar(shared$model_result_html) > 0) {
-        # Use the exact HTML rendered in Step 4
-        regression_html <- shared$model_result_html
-        # Extract title for the section header
-        if (!is.null(shared$model_result)) {
-          res <- shared$model_result
-          n_model <- tryCatch(n_obs_used(res$fit), error = function(e) "?")
-          is_binary_mixed <- isTRUE(res$is_binary_mixed)
-          estimate_desc <- estimate_description(res$type, is_binary_mixed)
-          table2_title <- paste0("Table 2. ", estimate_desc, " (N = ", n_model, ")")
-        }
-        # AIC/BIC
-        if (!is.null(shared$model_result)) {
-          tryCatch({
-            aic_val <- tryCatch(round(AIC(shared$model_result$fit), 1), error = function(e) NULL)
-            bic_val <- tryCatch(round(BIC(shared$model_result$fit), 1), error = function(e) NULL)
-            parts <- c()
-            if (!is.null(aic_val) && is.finite(aic_val)) parts <- c(parts, paste0("AIC = ", aic_val))
-            if (!is.null(bic_val) && is.finite(bic_val)) parts <- c(parts, paste0("BIC = ", bic_val))
-            if (length(parts) > 0) {
-              fit_stats_html <- paste0('<p style="color:#555; font-size:0.9em;"><strong>Model fit:</strong> ',
-                                      paste(parts, collapse = " &nbsp;&nbsp; "), '</p>')
-            }
-          }, error = function(e) NULL)
-        }
-      } else if (!is.null(shared$model_result)) {
-        # Fallback: rebuild from data
-        res <- shared$model_result
-        display_df <- res$tidy
-        display_df$estimate <- round(display_df$estimate, 4)
-        display_df$std.error <- round(display_df$std.error, 4)
-        display_df$statistic <- round(display_df$statistic, 3)
-        display_df$p.value <- ifelse(display_df$p.value < 0.001, "<0.001",
-                                     round(display_df$p.value, 4))
-        n_model <- tryCatch(n_obs_used(res$fit), error = function(e) "?")
-        is_binary_mixed <- isTRUE(res$is_binary_mixed)
-        estimate_desc <- estimate_description(res$type, is_binary_mixed)
-        table2_title <- paste0("Table 2. ", estimate_desc, " (N = ", n_model, ")")
-        regression_html <- df_to_html_table(display_df, title = table2_title)
+      if (!is.null(res)) {
+        fit_stats_html <- tryCatch({
+          vals <- c(AIC = tryCatch(AIC(res$fit), error = function(e) NA_real_),
+                    BIC = tryCatch(BIC(res$fit), error = function(e) NA_real_))
+          vals <- vals[is.finite(vals)]
+          if (!length(vals)) "" else
+            paste0('<p style="color:#555; font-size:0.9em;"><strong>Model fit:</strong> ',
+                   paste(names(vals), "=", round(vals, 1), collapse = " &nbsp;&nbsp; "), '</p>')
+        }, error = function(e) "")
       }
 
       # Data summary section
@@ -3846,7 +3870,7 @@ results_server <- function(id, shared) {
       }
 
       if (nchar(table1_html) > 0) {
-        html <- paste0(html, '<h2>', htmltools::htmlEscape(table1_title), '</h2>', table1_html)
+        html <- paste0(html, table1_html)
       }
 
       if (nchar(regression_html) > 0) {
@@ -3858,13 +3882,23 @@ results_server <- function(id, shared) {
         html <- paste0(html,
                                   as.character(qs_binary_risks_html(shared$model_result$binary_risks)))
 
+      if (identical(shared$model_result$type, "cox") && is.function(shared$km_report_time_table)) {
+        tab <- shared$km_report_time_table()
+        if (inherits(tab, "error")) {
+          html <- paste0(html, '<p>Requested survival time points were not included: ',
+                         htmltools::htmlEscape(conditionMessage(tab)), '</p>')
+        } else if (!is.null(tab)) {
+          html <- paste0(html, tab)
+        }
+      }
+
       # Plots section — one figure per image. For the PDF export figures are
       # excluded here and appended as native jsPDF pages instead (html2canvas
       # paints images unreliably inside the shinylive iframe). Word keeps
       # them inline. (The Diagnostics-tab forest is not repeated: it
       # duplicates the Figure 1 forest.)
       fig_num <- 0
-      b64_list <- if (include_figures) shared$plot_base64_list else NULL
+      b64_list <- if (include_figures) publication_figures else NULL
       has_figures <- !is.null(b64_list) && length(b64_list) > 0
 
       if (has_figures) {
@@ -3876,7 +3910,7 @@ results_server <- function(id, shared) {
           # Each figure starts on its own page: an explicit break is the one
           # pagination mechanism html2pdf handles reliably, and a 500px figure
           # always fits within a fresh A4 page.
-          '<div style="page-break-before: always; break-before: page; ',
+          '<div class="qs-report-figure" style="page-break-before: always; break-before: page; ',
           'page-break-inside: avoid; break-inside: avoid;">',
           '<p><strong>Figure ', fig_num, ': ', htmltools::htmlEscape(title), '</strong></p>',
           '<img src="', img_src, '" ',
@@ -4035,13 +4069,20 @@ results_server <- function(id, shared) {
       paste(lines, collapse = "\n")
     }
 
-    # Download as PDF: text/tables via html2pdf, figures appended as native
-    # jsPDF image pages (bypasses html2canvas, which paints images
-    # unreliably inside the shinylive iframe)
+    report_figures <- function() {
+      if (!is.function(shared$publication_images)) return(list())
+      shared$publication_images()
+    }
+    report_render_error <- function(e) {
+      showNotification("Could not render the publication-quality report figures.", type = "error")
+    }
+
+    # Download as PDF: explicitly paginated native text, tables and figures.
     observeEvent(input$download_pdf, {
       html_report <- generate_html_report(include_figures = FALSE)
       figs <- list()
-      b64l <- shared$plot_base64_list
+      b64l <- tryCatch(report_figures(), error = identity)
+      if (inherits(b64l, "error")) return(report_render_error(b64l))
       if (!is.null(b64l) && length(b64l) > 0) {
         for (i in seq_along(b64l)) {
           pd <- if (!is.null(shared$plots) && length(shared$plots) >= i) {
@@ -4066,8 +4107,10 @@ results_server <- function(id, shared) {
     })
 
     observeEvent(input$download_word, {
+      figures <- tryCatch(report_figures(), error = identity)
+      if (inherits(figures, "error")) return(report_render_error(figures))
       session$sendCustomMessage("downloadWordFile",
-        list(content = generate_html_report(), filename = "analysis_report.docx"))
+        list(content = generate_html_report(publication_figures = figures), filename = "analysis_report.docx"))
     })
 
     send_csv <- function(d, filename) {
@@ -4206,44 +4249,151 @@ ui <- fluidPage(
         }
       });
 
-      // Download report as PDF. Text and tables render via html2pdf; each
-      // figure is appended as a native jsPDF image page. html2canvas paints
-      // images unreliably inside the shinylive iframe (blank figures), so
-      // the already-rendered PNG data URIs go straight into the PDF instead.
-      Shiny.addCustomMessageHandler('downloadPDF', function(msg) {
-        var opt = {
-          margin: [15, 15, 15, 15],
-          image: { type: 'jpeg', quality: 0.95 },
-          html2canvas: { scale: 2, useCORS: true, letterRendering: true, logging: false },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['css', 'legacy'] }
-        };
-        html2pdf().set(opt).from(msg.content).toPdf().get('pdf').then(function(pdf) {
-          var figs = msg.figures || [];
-          if (figs.length && !Array.isArray(figs)) figs = [figs];
-          var pageW = pdf.internal.pageSize.getWidth();
-          var margin = 15;
-          var imgW = pageW - 2 * margin;
-          var imgH = imgW * 500 / 800;  // figures render at 800x500
-          for (var i = 0; i < figs.length; i++) {
-            pdf.addPage();
-            pdf.setFontSize(12);
-            pdf.setFont(undefined, 'bold');
-            pdf.text('Figure ' + (i + 1) + ': ' + (figs[i].title || ''), margin, 22);
-            try {
-              pdf.addImage(figs[i].img, 'PNG', margin, 28, imgW, imgH);
-            } catch (e) { /* skip unreadable image, keep the rest */ }
-            if (figs[i].caption) {
-              pdf.setFontSize(9);
-              pdf.setFont(undefined, 'normal');
-              pdf.setTextColor(100);
-              var lines = pdf.splitTextToSize(figs[i].caption, imgW);
-              pdf.text(lines, margin, 28 + imgH + 8);
-              pdf.setTextColor(0);
-            }
+      // Lay out real text and cells on A4 pages. A tiny blank canvas is only
+      // used to acquire the bundled jsPDF constructor, never as report content.
+      async function qsBuildReportPDF(msg) {
+        const seed = document.createElement('canvas');
+        seed.width = seed.height = 1;
+        const pdf = await html2pdf().set({margin:0,jsPDF:{unit:'mm',format:'a4',compress:true,putOnlyUsedFonts:true}})
+          .from(seed,'canvas').toPdf().get('pdf');
+        pdf.addPage();
+        pdf.deletePage(1);
+        pdf.setPage(1);
+        const base = window.parent.location.href;
+        const fonts = await Promise.all(['Regular','Bold'].map(async weight => {
+          const path = 'shinylive/webr/vfs/usr/share/fonts/NotoSans-' + weight + '.ttf';
+          const response = await fetch(new URL(path,base));
+          if (!response.ok) throw Error('Report font unavailable: ' + weight);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          let s = '';
+          for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i,i+8192));
+          return [weight,btoa(s)];
+        }));
+        for (const [weight,encoded] of fonts) {
+          pdf.addFileToVFS(weight + '.ttf',encoded);
+          pdf.addFont(weight + '.ttf','QuickStats',weight === 'Bold' ? 'bold' : 'normal');
+        }
+        const M = 15, WIDTH = 180, TOP = 17, BOTTOM = 280;
+        let y = TOP;
+        const face = (size,bold) => {pdf.setFont('QuickStats',bold ? 'bold' : 'normal');pdf.setFontSize(size);};
+        const page = () => {pdf.addPage(); y=TOP;};
+        const clean = t => String(t || '').replace(/\\s+/g,' ').trim();
+        function lines(t,w) { return pdf.splitTextToSize(clean(t),Math.max(2,w)); }
+        function paragraphs(text,size=10,bold=false,keep=0) {
+          if (!clean(text)) return;
+          face(size,bold);
+          const ls = lines(text,WIDTH), step = size * 0.46;
+          if (y + Math.min(ls.length*step+keep,BOTTOM-TOP) > BOTTOM) page();
+          for (const line of ls) {
+            if (y+step > BOTTOM) page();
+            pdf.text(line,M,y+step*0.78);
+            y+=step;
           }
-          pdf.save('analysis_report.pdf');
+          y+=2;
+        }
+        function table(node) {
+          const rows = Array.from(node.rows);
+          const n = Math.max(0,...rows.map(r=>Array.from(r.cells).reduce((sum,c)=>sum+c.colSpan,0)));
+          if (!n) return;
+          const headerCount = rows.findIndex(r=>r.parentElement.tagName !== 'THEAD' && !Array.from(r.cells).every(c=>c.tagName==='TH'));
+          const headerN = headerCount < 0 ? rows.length : headerCount;
+          // Wide stratified tables repeat their label column in horizontal panels.
+          const panels = n <= 8 ? [Array.from({length:n},(_,i)=>i)] : [];
+          for (let i=1; i<n && n>8; i+=7) panels.push([0,...Array.from({length:Math.min(7,n-i)},(_,j)=>i+j)]);
+          panels.forEach((cols,panel) => {
+            if (panel) page();
+            if (panels.length>1) paragraphs('Table columns • part ' + (panel+1) + ' of ' + panels.length,10,true,12);
+            const widths = cols.length === 1 ? [WIDTH] : [WIDTH*(cols.length>4 ? 0.27 : 0.36), ...cols.slice(1).map(()=>WIDTH*(cols.length>4 ? 0.73 : 0.64)/(cols.length-1))];
+            const measure = (r,head) => {
+              let pos=0;
+              return Array.from(r.cells).map(c=>{
+                const matches=cols.map((col,i)=>col >= pos && col < pos+c.colSpan ? i : -1).filter(i=>i>=0);
+                pos+=c.colSpan;
+                if (!matches.length) return null;
+                const left=widths.slice(0,matches[0]).reduce((a,b)=>a+b,0);
+                const w=matches.reduce((a,i)=>a+widths[i],0);
+                const bold=head || c.tagName==='TH' || !!c.querySelector('strong,b');
+                face(8.5,bold);
+                return {left,w,bold,ls:lines(c.textContent,w-3)};
+              }).filter(Boolean);
+            };
+            const height = cs => Math.max(1,...cs.map(c=>c.ls.length))*4+2;
+            const headers=rows.slice(0,headerN).map(r=>measure(r,true));
+            const headerHeight=headers.reduce((acc,c)=>acc+height(c),0);
+            function draw(cs,begin,count,head) {
+              const h=count*4+2;
+              for(const c of cs){
+                pdf.setFillColor(head?239:255,head?242:255,head?248:255);
+                pdf.setDrawColor(204,210,221);
+                pdf.rect(M+c.left,y,c.w,h,'FD');
+                face(8.5,c.bold);
+                c.ls.slice(begin,begin+count).forEach((s,i)=>pdf.text(s,M+c.left+1.5,y+4+i*4));
+              }
+              y+=h;
+            }
+            function repeatHeader(){
+              for(const h of headers) draw(h,0,Math.max(1,...h.map(c=>c.ls.length)),true);
+            }
+            if (headerHeight+6 > BOTTOM-TOP) throw Error('Table column headings do not fit a page');
+            if(y+headerHeight+6>BOTTOM) page();
+            repeatHeader();
+            for(const r of rows.slice(headerN)){
+              const cells=measure(r,false);
+              let count=Math.max(1,...cells.map(c=>c.ls.length)), from=0;
+              if(y+height(cells)>BOTTOM && height(cells)<=BOTTOM-TOP-headerHeight){page();repeatHeader();}
+              while(count>0){
+                let take=Math.min(count,Math.floor((BOTTOM-y-2)/4));
+                if(take<1){page();repeatHeader();continue;}
+                draw(cells,from,take,false);
+                count-=take;from+=take;
+                if(count){page();repeatHeader();}
+              }
+            }
+            y+=3;
+          });
+        }
+        function block(node){
+          if(node.nodeType===3){paragraphs(node.textContent);return;}
+          const tag=node.tagName;
+          if(tag==='TABLE'){table(node);return;}
+          if(/^H[1-6]$/.test(tag)){paragraphs(node.textContent,tag==='H1'?18:13,true,18);return;}
+          if(['P','LI','PRE','FIGCAPTION'].includes(tag)){paragraphs(node.textContent,10,!!node.querySelector('strong,b'));return;}
+          if(['SCRIPT','STYLE','IMG'].includes(tag))return;
+          Array.from(node.childNodes||[]).forEach(block);
+        }
+        const dom = new DOMParser().parseFromString(msg.content,'text/html');
+        block(dom.body);
+        const inputFigs=msg.figures||[];
+        const figs=Array.isArray(inputFigs)?inputFigs:[inputFigs];
+        figs.forEach((fig,i)=>{
+          if(!fig || !fig.img)return;
+          page();
+          paragraphs('Figure '+(i+1)+': '+(fig.title||''),13,true,15);
+          const png=pdf.getImageProperties(fig.img);
+          face(10,false);
+          const cap=clean(fig.caption);
+          const reserve=cap ? Math.min(lines(cap,WIDTH).length*4.6+7,70) : 0;
+          const scale=Math.min(152.4/png.width,152.4/png.height,(BOTTOM-y-reserve-4)/png.height);
+          if(!(scale>0))throw Error('Figure does not fit the report page');
+          const w=png.width*scale,h=png.height*scale;
+          pdf.addImage(fig.img,'PNG',M+(WIDTH-w)/2,y,w,h);
+          y+=h+5;
+          paragraphs(cap);
         });
+        for(let i=1;i<=pdf.getNumberOfPages();i++){
+          pdf.setPage(i);face(8,false);
+          pdf.text(i + ' / ' + pdf.getNumberOfPages(),195,289,{align:'right'});
+        }
+        return pdf;
+      }
+      Shiny.addCustomMessageHandler('downloadPDF', async function(msg) {
+        try {
+          const pdf = await qsBuildReportPDF(msg);
+          pdf.save('analysis_report.pdf');
+        } catch(e) {
+          console.error(e);
+          alert('Could not generate the PDF. You can still export an editable Word document.');
+        }
       });
 
       // Download as plain text file
@@ -4268,10 +4418,10 @@ ui <- fluidPage(
         const pkg = ns + 'package/2006/';
         const xml = s => String(s).replace(/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]/g, '').replace(/[&<>\"']/g, c =>
           ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;', \"'\":'&apos;'})[c]);
-        const p = (s,bold) => '<w:p><w:r>' + (bold ? '<w:rPr><w:b/></w:rPr>' : '') +
+        const p = (s,bold,keep) => '<w:p>' + (keep ? '<w:pPr><w:keepNext/></w:pPr>' : '') + '<w:r>' + (bold ? '<w:rPr><w:b/></w:rPr>' : '') +
           '<w:t xml:space=\"preserve\">' + xml(s) + '</w:t></w:r></w:p>';
         const media = [];
-        function image(el) {
+        function image(el,keep) {
           const src = el.getAttribute('src') || '';
           if (!/^data:image\\/png;base64,[A-Za-z0-9+/=]+$/.test(src)) return '';
           const bin = Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0));
@@ -4283,7 +4433,7 @@ ui <- fluidPage(
           const x = Math.floor(width * scale), y = Math.floor(height * scale);
           const id = media.push(bin);
           const extent = ' cx=\"' + x + '\" cy=\"' + y + '\"';
-          return '<w:p><w:r><w:drawing><wp:inline><wp:extent' + extent +
+          return '<w:p>' + (keep ? '<w:pPr><w:keepNext/></w:pPr>' : '') + '<w:r><w:drawing><wp:inline><wp:extent' + extent +
             '/><wp:docPr id=\"' + id + '\" name=\"Figure ' + id + '\"/><a:graphic><a:graphicData uri=\"' +
             ns + 'drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"Figure ' + id +
             '\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId' + id +
@@ -4295,6 +4445,13 @@ ui <- fluidPage(
           if (node.nodeType === 3) return node.textContent.trim() ? p(node.textContent, false) : '';
           const tag = node.tagName;
           if (tag === 'IMG') return image(node);
+          if (node.classList && node.classList.contains('qs-report-figure')) {
+            const pic = node.querySelector('img');
+            const notes = Array.from(node.querySelectorAll('p'));
+            return (notes.length ? p(notes[0].textContent.trim(),true,!!pic) : '') +
+              (pic ? image(pic,notes.length>1) : '') +
+              notes.slice(1).map((caption,i) => p(caption.textContent.trim(),false,i<notes.length-2)).join('');
+          }
           if (tag === 'TABLE') {
             const rows = Array.from(node.rows);
             const count = Math.max(1, ...rows.map(row => Array.from(row.cells).reduce((n,c) => n + c.colSpan, 0)));
@@ -4302,11 +4459,12 @@ ui <- fluidPage(
               '<w:' + side + ' w:val=\"single\" w:sz=\"4\" w:color=\"CCCCCC\"/>').join('');
             return '<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>' + borders +
               '</w:tblBorders></w:tblPr><w:tblGrid>' + '<w:gridCol/>'.repeat(count) + '</w:tblGrid>' +
-              rows.map(row => '<w:tr>' + Array.from(row.cells).map(cell =>
+              rows.map(row => '<w:tr><w:trPr><w:cantSplit/>' +
+                (row.parentElement.tagName === 'THEAD' ? '<w:tblHeader/>' : '') + '</w:trPr>' + Array.from(row.cells).map(cell =>
                 '<w:tc>' + (cell.colSpan > 1 ? '<w:tcPr><w:gridSpan w:val=\"' + cell.colSpan + '\"/></w:tcPr>' : '') +
                 p(cell.textContent.trim(),cell.tagName === 'TH') + '</w:tc>').join('') + '</w:tr>').join('') + '</w:tbl>';
           }
-          if (/^H[1-6]$/.test(tag)) return p(node.textContent.trim(), true);
+          if (/^H[1-6]$/.test(tag)) return p(node.textContent.trim(), true, true);
           if (['P','LI','PRE','FIGCAPTION'].includes(tag) && !node.querySelector('img')) {
             return node.textContent.trim().split(/\\n+/).map(t => p(t,false)).join('');
           }
@@ -4537,11 +4695,9 @@ server <- function(input, output, session) {
     table1 = NULL,
     table1_html = NULL,
     model_result = NULL,
-    model_result_html = NULL,
     plots = NULL,
     plot_base64_list = NULL,
     diagnostics_plot = NULL,
-    diagnostics_plot_base64 = NULL,
     last_export = NULL,
     packages_ready = TRUE,
     modeling_ready = FALSE,

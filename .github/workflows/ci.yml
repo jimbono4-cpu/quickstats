@@ -54,9 +54,13 @@ jobs:
           use-public-rspm: true
       - name: Install packages
         run: Rscript -e 'install.packages(c("broom","lmtest","sandwich","survival","jsonlite","ggplot2","htmltools","shiny","MASS","nlme","lme4"))'
+      - name: Install plot audit tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
       - name: Run statistical validation
+        env:
+          QUICKSTATS_RENDER_AUDIT: "true"
         run: |
           set -e
-          for suite in tests/validate_statistics.R tests/validate_model_workflows.R tests/validate_binary_risks.R tests/validate_reproduce.R tests/validate_table1_trial.R tests/validate_survival_output.R tests/validate_publication_exports.R; do
+          for suite in tests/validate_statistics.R tests/validate_model_workflows.R tests/validate_binary_risks.R tests/validate_reproduce.R tests/validate_table1_trial.R tests/validate_survival_output.R tests/validate_publication_exports.R tests/validate_regression_export.R; do
             Rscript "$suite"
           done

@@ -59,3 +59,51 @@ with(ctx, {
   }
 })
 cat("PASS: survival estimates, risk sets, validation, unsupported tails, and rendered combined figures\n")
+
+# Test the rendered artifacts, not just that the graphics tree has labels:
+# the old implementation defined all the correct labels but only drew the header.
+audit_tools <- Sys.which(c("pdftotext", "tesseract"))
+strict <- identical(Sys.getenv("QUICKSTATS_RENDER_AUDIT"), "true")
+if (strict && any(!nzchar(audit_tools))) {
+  stop("The render audit requires pdftotext and tesseract.")
+}
+if (any(nzchar(audit_tools))) local({
+  d <- data.frame(time = c(1, 2, 4, 1, 2), event = c(1, 0, 1, 0, 0),
+    group = c(rep("Control", 3), rep("Treatment", 2)))
+  f <- survival::survfit(survival::Surv(time, event) ~ group, d)
+  figure <- ctx$build_km_figure(f, "group")
+  pdf <- tempfile(fileext = ".pdf")
+  png <- tempfile(fileext = ".png")
+  on.exit(unlink(c(pdf, png)), add = TRUE)
+  expected <- c("Control 3 3 2 1 1", "Treatment 2 2 1 0 0")
+  check_rendered_rows <- function(text, device) {
+    text <- trimws(gsub("[[:space:]]+", " ", text))
+    if (!all(expected %in% text))
+      stop(device, " is missing an exact rendered risk row: ",
+           paste(setdiff(expected, text), collapse = "; "))
+  }
+  if (nzchar(audit_tools[["pdftotext"]])) {
+    # Use the shipped vector-export path and dimensions.
+    export <- Filter(function(expr)
+      is.call(expr) && identical(expr[[1]], as.name("<-")) &&
+      as.character(expr[[2]]) %in% c("publication_plot_height", "publication_vector_pdf"), as.list(src))
+    stopifnot(length(export) == 2L)
+    for (expr in export) eval(expr, ctx)
+    writeBin(ctx$publication_vector_pdf(figure), pdf)
+    rendered <- system2(audit_tools[["pdftotext"]],
+      c("-layout", shQuote(pdf), "-"), stdout = TRUE, stderr = TRUE)
+    check_rendered_rows(rendered, "Vector PDF")
+  }
+  if (nzchar(audit_tools[["tesseract"]])) {
+    # Use the shipped 600 dpi PNG renderer.
+    render <- Filter(function(expr)
+      is.call(expr) && identical(expr[[1]], as.name("<-")) &&
+      as.character(expr[[2]]) %in% c("publication_plot_height", "publication_png"), as.list(src))
+    for (expr in render) eval(expr, ctx)
+    writeBin(ctx$publication_png(figure), png)
+    rendered <- suppressWarnings(system2(audit_tools[["tesseract"]],
+      c(shQuote(png), "stdout", "--psm", "6"), stdout = TRUE, stderr = TRUE))
+    check_rendered_rows(rendered, "PNG")
+  }
+  cat("PASS: exact rendered Kaplan-Meier risk counts and row labels\n")
+}) else message("SKIP: rendered text audit needs pdftotext and/or tesseract")

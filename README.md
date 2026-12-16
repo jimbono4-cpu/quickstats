@@ -17,7 +17,7 @@ Most statistical tools require installing software, uploading data to a server, 
 
 - **100% private** — your data never leaves your computer. All computation happens on your machine. Analysis powered by [WebR](https://docs.r-wasm.org/webr/latest/), the R language compiled to WebAssembly. This is unlike Jamovi cloud or RStudio cloud which require data to be uploaded to their servers.
 - **No installation** — works in any modern browser (Chrome, Firefox, Edge, Safari). No R, no Python, no setup. 
-- **Publication-ready output** — generates publication level ready tables and plots in seconds you can paste directly into Word, Google Docs, Powerpoint, or LaTeX.
+- **Publication exports** — editable Word tables, searchable PDF reports, individual 600 dpi PNGs and vector figures.
 - **Run statistical analyses using R without writing R code** 
 - **The first load takes about 30–60 seconds while the analysis environment starts. After this, loading will be much faster.** 
 ---
@@ -67,9 +67,9 @@ Import your dataset in **CSV, Excel (.xlsx), Stata (.dta), SPSS (.sav), SAS (.sa
 
 ### Step 5 — Results & Export
 - Review all tables and plots in one place
-- **Download as PDF** — full report with tables and figures saved as a PDF file
+- **Download as PDF** — searchable text and tables with repeated headers, plus 600 dpi figures at their intended print size
 - **Download as Text** (.txt) — plain text report for easy sharing or archiving
-- **Download as Word** (.docx) — editable report tables and embedded plots
+- **Download as Word** (.docx) — editable report tables and embedded 600 dpi figures
 - **Copy to clipboard** — paste tables directly into Word or Google Docs as formatted HTML
 <img width="1890" height="524" alt="image" src="https://github.com/user-attachments/assets/a67c1d1a-0e60-4f55-b8e6-f495f7896d07" />
 <img width="1815" height="1021" alt="image" src="https://github.com/user-attachments/assets/5e5833d2-3151-407d-83a5-ed7f1d3d90cc" />
@@ -87,9 +87,9 @@ Additional features:
 - **Reproduce a model:** save reloadable JSON settings and a standalone R script that verifies the fit against the original results; bring the original data file separately
 - **Binary outcome risks:** modified-Poisson risk ratios with robust uncertainty, plus observed risks and optionally logistic-standardised risks and risk differences on the same rows
 - **Exposure time:** add a positive exposure-time offset for Poisson and negative binomial models; report the selected time unit
-- **Trial Table 1:** show denominators and missing counts by arm, choose the summary for each continuous variable, and omit baseline significance tests
+- **Trial Table 1:** show denominators and missing counts by arm, choose the summary for each continuous variable, and omit baseline significance tests. Likely identifiers are excluded by default.
 - **Kaplan–Meier:** export the curve with numbers at risk, and inspect survival estimates and confidence intervals at selected times
-- **Publication files:** export regression or Table 1 CSVs and download a selected figure as vector PDF
+- **Publication files:** export regression or Table 1 CSVs. In Step 4 → Plots, select a figure and download it as a 600 dpi PNG (3,600 pixels wide at 6 inches) or as a resolution-independent vector PDF. For 600 dpi in another document, insert the PNG file at 6 inches wide or smaller and disable image compression if the editor offers that option.
 
 ---
 

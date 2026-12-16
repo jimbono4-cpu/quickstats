@@ -53,7 +53,7 @@ const {execFileSync} = require('node:child_process');
     const out=process.env.QUICKSTATS_BROWSER_OUT||'/tmp/quickstats-browser-tests';
     await fs.mkdir(out,{recursive:true});
     async function get(id,filename){
-      const d=p.waitForEvent('download',{timeout:35000});
+      const d=p.waitForEvent('download',{timeout:120000});
       await el(id).click();
       const download=await d;
       if(filename) assert.equal(download.suggestedFilename(),filename);
@@ -95,6 +95,17 @@ const {execFileSync} = require('node:child_process');
     await el('model-common_sample').check();
     await waitText('model-comparison_table',/Both models were refitted/);
     console.log('PASS browser: saved vs adjusted model comparison, same-sample refit');
+
+    // Reproduce the audited failure: never visit the refreshed Model Results
+    // tab before exporting. The documents must use the current BMI fit.
+    await go(5,'Results','results-show_table1');
+    await tab('Export',5);
+    const binaryOut=path.join(out,'refit_binary');
+    await fs.mkdir(binaryOut,{recursive:true});
+    for(const [id,name] of [['results-download_pdf','analysis_report.pdf'],
+                            ['results-download_word','analysis_report.docx']]){
+      await fs.copyFile(await get(id,name),path.join(binaryOut,name));
+    }
 
     await go(5,'Results','results-show_table1');
     await tab('Reproduce model',5);
@@ -139,6 +150,12 @@ const {execFileSync} = require('node:child_process');
     await el('model-model_plot').locator('img').waitFor({state:'visible'});
     assert.match(await el('model-km_time_results').innerText(),/At risk/);
     await choose('model-vector_figure','2');
+    const kmPng=await get('model-download_plot','figure_2_600dpi.png');
+    await fs.copyFile(kmPng,path.join(out,'km_600dpi.png'));
+    await choose('model-vector_figure','1');
+    const forestPng=await get('model-download_plot','figure_1_600dpi.png');
+    await fs.copyFile(forestPng,path.join(out,'forest_600dpi.png'));
+    await choose('model-vector_figure','2');
     const pdf=await get('model-download_vector','figure_2.pdf');
     assert.equal((await fs.readFile(pdf)).subarray(0,4).toString(),'%PDF');
     assert.match(execFileSync('pdftotext',[pdf,'-'],{encoding:'utf8'}),/Number at risk/);
@@ -157,6 +174,33 @@ const {execFileSync} = require('node:child_process');
     const ts=await get('results-download_table_csv','table_1.csv');
     assert.match(await fs.readFile(ts,'utf8'),/Treatment/);
     console.log('PASS browser: editable DOCX with tables and figures, regression CSV and Table 1 CSV');
+
+    await go(4,'Model','model-fit_model');
+    await choose('model-model_type','glm');
+    await choose('model-outcome','bp_controlled');
+    await choose('model-event_level_9','Yes');
+    await tab('Results',4);
+    await el('model-fit_model').click();
+    await waitText('model-model_results',/Odds ratios/);
+    await tab('Plots',4);
+    await choose('model-vector_figure','2');
+    const rocPng=await get('model-download_plot','figure_2_600dpi.png');
+    await fs.copyFile(rocPng,path.join(out,'roc_600dpi.png'));
+
+    await choose('model-model_type','lm');
+    await choose('model-outcome','sbp_followup');
+    await tab('Results',4);
+    await el('model-fit_model').click();
+    await waitText('model-model_results',/coefficients/i);
+    await tab('Plots',4);
+    await choose('model-plot_type_lm','scatter');
+    await choose('model-vector_figure','2');
+    const boxPng=await get('model-download_plot','figure_2_600dpi.png');
+    await fs.copyFile(boxPng,path.join(out,'box_600dpi.png'));
+    await choose('model-vector_figure','3');
+    const scatterPng=await get('model-download_plot','figure_3_600dpi.png');
+    await fs.copyFile(scatterPng,path.join(out,'scatter_600dpi.png'));
+    console.log('PASS browser: forest, Kaplan–Meier, ROC, box, and scatter PNG downloads');
   } catch(e) {
     const pages=b.contexts().flatMap(x=>x.pages());
     if(pages.length) {const frame=pages[0].frames().at(-1); console.error((await frame.locator("body").innerText().catch(()=>"" )).slice(0,6800));}

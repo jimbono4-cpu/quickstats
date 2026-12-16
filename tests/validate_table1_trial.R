@@ -2,7 +2,7 @@
 # A minimal Shiny adapter exercises server callbacks without needing WebR or
 # Shiny in the R validation job; it does not replace browser smoke testing.
 e <- new.env()
-functions <- c("table1_ui", "table1_server", "prepare_model_data", "df_to_html_table")
+functions <- c("table1_ui", "table1_server", "table1_identifier_columns", "prepare_model_data", "df_to_html_table")
 for (expr in parse("shinylive-app/app.R")) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
       is.symbol(expr[[2]]) && as.character(expr[[2]]) %in% functions) eval(expr, e)
@@ -42,9 +42,10 @@ d <- data.frame(arm = c("A","A","A","B","B","B", NA),
                 status = factor(c("Yes","No",NA,NA,NA,NA,"Yes")),
                 none = rep(NA_real_, 7))
 run <- function(preset = "trial", by = "arm", p = TRUE, overall = TRUE,
-                vars = names(d), data = d) {
+                vars = names(d), data = d, allow_identifiers = FALSE) {
   inputs <<- list(preset=preset, vars=vars, by_var=by, add_p=p,
-                  add_overall=overall, test_normality=TRUE, median_vars="score")
+                  add_overall=overall, test_normality=TRUE, median_vars="score",
+                  allow_identifiers=allow_identifiers)
   shared <- new.env()
   shared$data <- data
   messages <<- character()
@@ -80,3 +81,28 @@ stopifnot("p-value" %in% names(standard$table),
           any(grepl("other than the stratifying", run(vars="arm")$messages)),
           any(grepl("at least two observed arms", run(data=d[1:3,])$messages)))
 cat("Table 1 trial preset: all validation assertions passed\n")
+
+# Match the browser's built-in trial ID and realistic alternative names/codes.
+ident <- data.frame(patient_id = sprintf("PT%03d", 1:300),
+                    ParticipantID = 1:300,
+                    NHS_number = 5000000000 + seq_len(300),
+                    archive_key = sprintf("Q-%05d", 1:300),
+                    site = factor(rep(c("N","S"), each=150)),
+                    bmi = seq(20, 30, length.out=300))
+stopifnot(identical(e$table1_identifier_columns(ident), names(ident)[1:4]))
+for (file in c("test_binary_outcome.csv", "test_csv.csv", "test_clustered.csv", "test_survival.csv")) {
+  fixture <- read.csv(file.path("tests/data", file))
+  stopifnot(names(fixture)[1] %in% e$table1_identifier_columns(fixture))
+}
+checked <- transform(d, patient_id = sprintf("PT%03d", 1:7))
+blocked <- run(data=checked, vars=c(names(d), "patient_id"))
+stopifnot(is.null(blocked$table),
+          any(grepl("Possible identifier fields: patient_id", blocked$messages, fixed=TRUE)))
+by_id <- run(preset="standard", data=checked, by="patient_id", p=FALSE)
+stopifnot(is.null(by_id$table), any(grepl("possible identifier", by_id$messages, ignore.case=TRUE)))
+default <- run(data=checked, vars=setdiff(names(checked), e$table1_identifier_columns(checked)))
+stopifnot(identical(default$table, trial$table))
+opted_in <- run(data=checked, vars=c(names(d), "patient_id"), allow_identifiers=TRUE)
+stopifnot("    PT001" %in% opted_in$table$Variable,
+          grepl("included by explicit choice", opted_in$note, fixed=TRUE))
+cat("Table 1 identifier checks passed\n")

@@ -141,11 +141,13 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
                          ref_line = 1, log_scale = TRUE)
   record("returns a ggplot object", inherits(p, "ggplot"))
   record("label anchor sits right of the widest whisker",
-         all(p$data$x_lab > max(fp_df$hi)))
+         is.infinite(ggplot2::ggplot_build(p)$data[[4]]$x) |> all() &&
+           identical(ggplot2::ggplot_build(p)$data[[1]]$xintercept, 0))
   p2 <- build_forest_plot(fp_df, title = "t", x_label = "x",
                           ref_line = 0, log_scale = FALSE)
   record("linear variant anchors labels clear of whiskers",
-         all(p2$data$x_lab > max(fp_df$hi)))
+         is.infinite(ggplot2::ggplot_build(p2)$data[[4]]$x) |> all() &&
+           identical(ggplot2::ggplot_build(p2)$data[[1]]$xintercept, 0))
 }
 
 # ---------------------------------------------------------------------------
