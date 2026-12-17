@@ -4,33 +4,57 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src https://gc.zgo.at; style-src 'unsafe-inline'; img-src 'self' data: https://jimbono4.goatcounter.com; connect-src https://jimbono4.goatcounter.com; base-uri 'self'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Free Table 1 Generator — Publication-Ready Baseline Characteristics | QuickStats</title>
-  <meta name="description" content="Generate a publication-ready Table 1 (baseline characteristics) free in your browser. Mean (SD), median (IQR), n (%), p-values with automatic test selection. No installation, no sign-up — your data never leaves your device.">
+  <title>Free Table 1 Generator for Baseline Characteristics | QuickStats</title>
+  <meta name="description" content="Create a Table 1 of baseline characteristics by study group. Try a synthetic trial, report missing data, and copy to Word. Free and runs in your browser.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://quickstats.tools/table-1-generator/">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://quickstats.tools/table-1-generator/">
-  <meta property="og:title" content="Free Table 1 Generator — Publication-Ready Baseline Characteristics">
-  <meta property="og:description" content="Upload your data, tick your variables, and copy a journal-ready Table 1 straight into Word. Free, no sign-up, fully private.">
+  <meta property="og:title" content="Free Table 1 Generator for Baseline Characteristics">
+  <meta property="og:description" content="Summarise baseline characteristics by study group and copy your table to Word. Free and runs in your browser.">
   <meta property="og:image" content="https://quickstats.tools/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://quickstats.tools/og-image.png">
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": [
-      {"@type": "Question", "name": "What is a Table 1 in research?",
-       "acceptedAnswer": {"@type": "Answer", "text": "Table 1 is the first table of most clinical and epidemiological papers. It summarises the baseline characteristics of study participants — continuous variables as mean (SD) or median (IQR), categorical variables as n (%) — usually split by study group, often with p-values comparing groups."}},
-      {"@type": "Question", "name": "Which statistical tests does the Table 1 generator use?",
-       "acceptedAnswer": {"@type": "Answer", "text": "QuickStats picks tests automatically: t-test or one-way ANOVA for normally distributed continuous variables, Wilcoxon rank-sum or Kruskal-Wallis for non-normal ones (with optional Shapiro-Wilk testing), and chi-squared for categorical variables with Fisher's exact test when expected cell counts are below 5. The tests used are listed in a table footnote."}},
-      {"@type": "Question", "name": "Can I paste the table into Microsoft Word?",
-       "acceptedAnswer": {"@type": "Answer", "text": "Yes. One click copies the formatted table to your clipboard; pasting into Word, Google Docs, or PowerPoint preserves the layout. You can also download a full PDF or Word report."}},
-      {"@type": "Question", "name": "Is my data uploaded to a server?",
-       "acceptedAnswer": {"@type": "Answer", "text": "No. QuickStats runs the R statistical language in your browser via WebAssembly. Your file is read locally and never transmitted; a Content-Security-Policy technically prevents the page from sending data anywhere."}}
-    ]
-  }
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is a Table 1 in research?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A Table 1 describes who took part in a study. It usually reports baseline characteristics such as age, sex and clinical measures by treatment or exposure group."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Should I report baseline p-values in a randomised trial?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. CONSORT 2025 advises against testing for baseline differences between randomised groups. Leave Add p-values off and show the observed summaries by treatment arm."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I copy a baseline characteristics table into Word?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. In Step 3, use Copy table to clipboard and paste the formatted table into Word."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is my data uploaded to a server?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. QuickStats analyses your dataset locally in your browser."
+      }
+    }
+  ]
+}
   </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -56,26 +80,28 @@
 <body>
   <header><a href="/">QuickStats</a></header>
   <main>
-    <h1>Free Table 1 Generator</h1>
+    <h1>Free Table 1 Generator for Baseline Characteristics</h1>
     <p class="badges">✓ Free &nbsp; ✓ No sign-up &nbsp; ✓ No installation &nbsp; ✓ Data never leaves your browser</p>
-    <p>Turn a spreadsheet into a publication-ready <strong>Table 1 of baseline characteristics</strong> in about a minute. QuickStats formats continuous variables as mean (SD) or median (IQR), categorical variables as n (%), stratifies by any grouping variable, adds p-values with the right statistical test, and copies straight into Word.</p>
-    <a class="cta" href="/">Open the Table 1 generator →</a>
+    <p>Summarise participants’ <strong>baseline characteristics by study group</strong> and copy the table into Word. QuickStats works with Excel, CSV, Stata, SPSS and SAS files. Your dataset stays in your browser.</p>
+    <a class="cta" href="/">Open QuickStats</a>
+    <p>Once the app loads, add your data in Step 1 and select <strong>Step 3: Table 1</strong>.</p>
 
-    <h2>How it works</h2>
+    <h2>How to make a baseline characteristics table</h2>
     <ol>
-      <li><strong>Upload</strong> a CSV, Excel, Stata, SPSS, or SAS file — or load the built-in example dataset.</li>
-      <li><strong>Tick the variables</strong> to include and choose a stratifying variable (e.g. treatment arm, exposure group).</li>
-      <li><strong>Choose options</strong>: overall column, p-values, and optional normality testing that switches non-normal variables to median (IQR) automatically.</li>
-      <li><strong>Copy to clipboard</strong> and paste directly into your manuscript, or download a PDF/Word report.</li>
+      <li>Upload your data or load the built-in synthetic clinical trial in Step 1.</li>
+      <li>In Step 3, select the baseline variables to include and choose the grouping variable, such as treatment arm.</li>
+      <li>Review group sizes and missing values. For a randomised trial, leave <strong>Add p-values</strong> off.</li>
+      <li>Use <strong>Copy table to clipboard</strong> to paste the table into Word.</li>
     </ol>
+
+    <h2>Try it with the built-in clinical trial</h2>
+    <p>Group the synthetic trial by treatment arm and select age, sex and body mass index (BMI). The group headers tell you how many participants were assigned to each arm. The missing row tells you how many BMI measurements are unavailable, so readers can distinguish the group size from the number measured.</p>
 
     <h2>What the table includes</h2>
     <ul>
-      <li>Mean (SD) or median (IQR) for continuous variables — chosen by Shapiro-Wilk normality testing if you enable it</li>
-      <li>n (%) for every level of categorical variables, with percentages among non-missing observations</li>
-      <li>A Missing row per variable, so incomplete data is reported transparently</li>
-      <li>Group columns with sample sizes, e.g. <em>Treatment (N=150)</em>, plus an optional Overall column</li>
-      <li>P-values from t-test / ANOVA / Wilcoxon / Kruskal-Wallis / chi-squared / Fisher's exact — selected automatically and listed in the footnote</li>
+      <li>Mean (standard deviation) or median (interquartile range) for continuous variables</li>
+      <li>Counts and percentages for categorical variables, with percentages based on non-missing observations</li>
+      <li>Missing counts, group sample sizes and an optional overall column</li>
     </ul>
 
     <div class="note"><strong>Privacy:</strong> all statistics are computed by R compiled to WebAssembly, running inside your browser tab. Nothing is uploaded — there is no server. <a href="/privacy/">How we guarantee this →</a></div>
@@ -83,13 +109,13 @@
     <h2>Frequently asked questions</h2>
     <dl>
       <dt>What is a Table 1 in research?</dt>
-      <dd>The first table of most clinical and epidemiological papers: a summary of participants' baseline characteristics, usually split by study group, with p-values comparing groups.</dd>
-      <dt>Which statistical tests are used?</dt>
-      <dd>t-test or ANOVA for normal continuous variables, Wilcoxon or Kruskal-Wallis for non-normal, chi-squared for categorical with Fisher's exact when expected cell counts are small. The footnote lists exactly which tests were applied.</dd>
-      <dt>Can I paste the table into Word?</dt>
-      <dd>Yes — one click copies formatted HTML that pastes cleanly into Word, Google Docs, or PowerPoint.</dd>
-      <dt>Is my data uploaded anywhere?</dt>
-      <dd>No. Analysis runs locally in your browser; a Content-Security-Policy technically prevents the page from transmitting your data.</dd>
+      <dd>A Table 1 describes who took part in a study. It usually reports baseline characteristics such as age, sex and clinical measures by treatment or exposure group.</dd>
+      <dt>Should I report baseline p-values in a randomised trial?</dt>
+      <dd>No. CONSORT 2025 advises against testing for baseline differences between randomised groups. Leave Add p-values off and show the observed summaries by treatment arm. <a href="https://www.bmj.com/content/389/bmj-2024-081124.full">CONSORT 2025, item 25</a>.</dd>
+      <dt>Can I copy a baseline characteristics table into Word?</dt>
+      <dd>Yes. In Step 3, use Copy table to clipboard and paste the formatted table into Word.</dd>
+      <dt>Is my data uploaded to a server?</dt>
+      <dd>No. QuickStats analyses your dataset locally in your browser.</dd>
     </dl>
 
     <h2>More free tools</h2>
