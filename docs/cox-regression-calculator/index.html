@@ -4,33 +4,73 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src https://gc.zgo.at; style-src 'unsafe-inline'; img-src 'self' data: https://jimbono4.goatcounter.com; connect-src https://jimbono4.goatcounter.com; base-uri 'self'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cox Regression Online — Free Survival Analysis with Hazard Ratios | QuickStats</title>
-  <meta name="description" content="Run Cox proportional hazards regression free in your browser: hazard ratios with 95% CIs, Kaplan-Meier curves, Schoenfeld residual tests, concordance. Upload CSV/Excel/SPSS/Stata — no installation, fully private.">
+  <title>Cox Regression &amp; Kaplan-Meier Curve Calculator | QuickStats</title>
+  <meta name="description" content="Plot Kaplan-Meier survival curves with numbers at risk and 95% confidence bands. Fit Cox regression and export figures. Free, no install or data upload.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://quickstats.tools/cox-regression-calculator/">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://quickstats.tools/cox-regression-calculator/">
-  <meta property="og:title" content="Cox Regression Online — Free Survival Analysis with Hazard Ratios">
-  <meta property="og:description" content="Cox proportional hazards, Kaplan-Meier curves, and proportional hazards testing — free in your browser, no installation, fully private.">
-  <meta property="og:image" content="https://quickstats.tools/og-image.png">
+  <meta property="og:title" content="Cox Regression &amp; Kaplan-Meier Curve Calculator">
+  <meta property="og:description" content="Plot Kaplan-Meier survival curves with numbers at risk and 95% confidence bands. Fit Cox regression and export figures. Free, no install or data upload.">
+  <meta property="og:image" content="https://quickstats.tools/cox-regression-calculator/kaplan-meier-survival-curve.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://quickstats.tools/og-image.png">
+  <meta name="twitter:image" content="https://quickstats.tools/cox-regression-calculator/kaplan-meier-survival-curve.png">
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": [
-      {"@type": "Question", "name": "What do I need in my dataset for survival analysis?",
-       "acceptedAnswer": {"@type": "Answer", "text": "Two things: a numeric follow-up time variable (days, months, or years) and an event indicator with two levels (e.g. died yes/no, 0/1). QuickStats codes the event variable automatically and tells you which level counts as the event."}},
-      {"@type": "Question", "name": "Does it check the proportional hazards assumption?",
-       "acceptedAnswer": {"@type": "Answer", "text": "Yes. The diagnostics tab runs Schoenfeld residual tests (cox.zph) for every predictor and globally, and reports the model's concordance (C-statistic)."}},
-      {"@type": "Question", "name": "Can it draw Kaplan-Meier survival curves?",
-       "acceptedAnswer": {"@type": "Answer", "text": "Yes — a Kaplan-Meier curve stratified by any predictor you choose, with confidence bands, is drawn automatically alongside the hazard ratio forest plot."}},
-      {"@type": "Question", "name": "Is my data uploaded to a server?",
-       "acceptedAnswer": {"@type": "Answer", "text": "No. The survival models are fitted by R's survival package compiled to WebAssembly, running entirely inside your browser tab."}}
-    ]
-  }
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What data do I need for a Kaplan-Meier curve?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Use one row per participant, with a numeric follow-up time and an event indicator. Code the event as 1 and right-censoring as 0, or explicitly check which level QuickStats treats as the event. Add a group column if you want separate curves."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What does the numbers-at-risk table show?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It counts the participants still under follow-up and event-free just before each listed time, not the number with an event. Small numbers at risk mean the tail of the curve is supported by fewer observations."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is the difference between a Kaplan-Meier curve and Cox regression?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A Kaplan-Meier curve estimates unadjusted survival over time. A Cox model estimates hazard ratios and can adjust for other variables. The curve and model can use different numbers of participants when covariates are missing."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I download a Kaplan-Meier plot for a paper?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Use the plots section to download a 600 dpi PNG or a vector PDF. The numbers-at-risk table is included in the grouped survival figure."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does QuickStats check proportional hazards?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. The diagnostics use Schoenfeld residual tests for the predictors and the model as a whole."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is my data uploaded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. QuickStats runs the analysis in your browser."
+      }
+    }
+  ]
+}
   </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -49,6 +89,9 @@
     .note { background: #ebf4ff; border-left: 4px solid #667eea; padding: 10px 14px; border-radius: 4px; margin: 14px 0; font-size: 15px; }
     footer { border-top: 1px solid #e2e8f0; margin-top: 40px; padding: 22px 24px; font-size: 14px; color: #4a5568; }
     footer nav a { color: #5a67d8; text-decoration: none; margin-right: 14px; }
+    figure { margin: 22px 0; }
+    figure img { display: block; width: 100%; height: auto; border: 1px solid #e2e8f0; }
+    figcaption { font-size: 14px; margin-top: 8px; }
     dt { font-weight: 600; margin-top: 14px; }
     dd { margin-left: 0; margin-bottom: 8px; }
   </style>
@@ -56,41 +99,43 @@
 <body>
   <header><a href="/">QuickStats</a></header>
   <main>
-    <h1>Cox Regression &amp; Survival Analysis Online</h1>
-    <p class="badges">✓ Free &nbsp; ✓ Kaplan-Meier curves &nbsp; ✓ Schoenfeld residuals &nbsp; ✓ Fully private</p>
-    <p>Fit a <strong>Cox proportional hazards model</strong> on your own time-to-event data, directly in your browser. QuickStats reports <strong>hazard ratios with 95% confidence intervals</strong>, draws Kaplan-Meier survival curves, tests the proportional hazards assumption with Schoenfeld residuals, and reports model concordance — using R's gold-standard <em>survival</em> package compiled to WebAssembly.</p>
-    <a class="cta" href="/">Open the survival analysis tool →</a>
+    <h1>Cox Regression and Kaplan-Meier Curve Calculator</h1>
+    <p class="badges">Free &middot; No installation &middot; Data stays in your browser</p>
+    <p>Make a <strong>Kaplan-Meier survival curve with a numbers-at-risk table</strong> or fit Cox proportional hazards regression. QuickStats uses R in your browser and exports plots as 600 dpi PNGs or vector PDFs.</p>
+    <a class="cta" href="/">Open QuickStats</a>
+    <p>Upload data in Step 1, then choose Cox regression in Step 4.</p>
 
-    <h2>How it works</h2>
+    <h2>How to plot a Kaplan-Meier curve</h2>
     <ol>
-      <li><strong>Upload</strong> your dataset (CSV, Excel, Stata, SPSS, SAS) — it needs a follow-up time variable and a two-level event indicator.</li>
-      <li><strong>Select</strong> the event variable as the outcome, Cox regression as the model, and the time variable — any coding works (0/1, died/alive, yes/no).</li>
-      <li><strong>Tick predictors</strong> and fit. Hazard ratios, CIs, and p-values appear in a journal-ready table.</li>
-      <li><strong>Review plots and diagnostics</strong>: forest plot, Kaplan-Meier curve stratified by any predictor, Schoenfeld residual tests, concordance.</li>
+      <li>Upload a CSV, Excel, Stata, SPSS or SAS file, or load the built-in synthetic trial.</li>
+      <li>Choose the event indicator as the outcome and select the follow-up time. For the synthetic trial, use <code>cv_event</code> (event level 1) and <code>followup_months</code>.</li>
+      <li>Include your grouping variable as a predictor, fit the model, then select that variable under <strong>Stratify survival curve by</strong> in Plots. In the synthetic trial the grouping variable is <code>arm</code>.</li>
+      <li>To report survival at times such as 6, 12 and 24 months, enter the time points in the plots section. Use the same time units as your data.</li>
     </ol>
 
-    <h2>What you get</h2>
-    <ul>
-      <li>Hazard ratios (95% CI) with p-values for every predictor</li>
-      <li><strong>Kaplan-Meier survival curves</strong> with confidence bands, stratified by the variable of your choice</li>
-      <li><strong>Proportional hazards testing</strong> — per-variable and global Schoenfeld residual tests, flagged when the assumption may be violated</li>
-      <li>Concordance (C-statistic) for model discrimination</li>
-      <li>Transparent complete-case reporting and an auto-drafted methods paragraph</li>
-      <li>Copy-to-Word tables and downloadable PDF/Word reports with embedded figures</li>
-    </ul>
+    <figure>
+      <img src="kaplan-meier-survival-curve.png" width="3600" height="3375" loading="lazy" decoding="async" alt="Example Kaplan-Meier survival curves for synthetic control and treatment groups, with dashed 95% confidence bands and numbers at risk at times 0, 10, 20 and 30.">
+      <figcaption>Example QuickStats export using synthetic data. At time 20, 28 control and 29 treatment participants remain at risk. The plot is unadjusted.</figcaption>
+    </figure>
 
-    <div class="note"><strong>Tip:</strong> the built-in clinical trial example dataset includes survival outcomes (<em>followup_months</em>, <em>cv_event</em>), so you can try the full survival workflow before uploading your own data.</div>
+    <h2>Fit Cox regression and report hazard ratios</h2>
+    <p>Add the covariates you want to adjust for. The results show hazard ratios with 95% confidence intervals, a forest plot, and model concordance. Check the proportional hazards assumption in Diagnostics and review how many observations the model used before reporting the results.</p>
+    <p>Copy the results table into Word or export a PDF or Word report. The Kaplan-Meier curve and the adjusted Cox model can use different samples when adjustment variables are missing.</p>
 
     <h2>Frequently asked questions</h2>
     <dl>
-      <dt>What does my dataset need?</dt>
-      <dd>A numeric follow-up time and a two-level event indicator. QuickStats codes the event automatically and names the level it treats as the event.</dd>
-      <dt>Does it check proportional hazards?</dt>
-      <dd>Yes — Schoenfeld residual tests for each predictor and globally, in the Diagnostics tab.</dd>
-      <dt>Can it draw Kaplan-Meier curves?</dt>
-      <dd>Yes, stratified by any predictor, with confidence bands.</dd>
+      <dt>What data do I need for a Kaplan-Meier curve?</dt>
+      <dd>Use one row per participant, with a numeric follow-up time and an event indicator. Code the event as 1 and right-censoring as 0, or explicitly check which level QuickStats treats as the event. Add a group column if you want separate curves.</dd>
+      <dt>What does the numbers-at-risk table show?</dt>
+      <dd>It counts the participants still under follow-up and event-free just before each listed time, not the number with an event. Small numbers at risk mean the tail of the curve is supported by fewer observations.</dd>
+      <dt>What is the difference between a Kaplan-Meier curve and Cox regression?</dt>
+      <dd>A Kaplan-Meier curve estimates unadjusted survival over time. A Cox model estimates hazard ratios and can adjust for other variables. The curve and model can use different numbers of participants when covariates are missing.</dd>
+      <dt>Can I download a Kaplan-Meier plot for a paper?</dt>
+      <dd>Yes. Use the plots section to download a 600 dpi PNG or a vector PDF. The numbers-at-risk table is included in the grouped survival figure.</dd>
+      <dt>Does QuickStats check proportional hazards?</dt>
+      <dd>Yes. The diagnostics use Schoenfeld residual tests for the predictors and the model as a whole.</dd>
       <dt>Is my data uploaded?</dt>
-      <dd>No — everything runs in your browser. <a href="/privacy/">How the privacy guarantee works</a>.</dd>
+      <dd>No. QuickStats runs the analysis in your browser. <a href="/privacy/">How this works</a>.</dd>
     </dl>
 
     <h2>More free tools</h2>
