@@ -2,7 +2,7 @@
 # A minimal Shiny adapter exercises server callbacks without needing WebR or
 # Shiny in the R validation job; it does not replace browser smoke testing.
 e <- new.env()
-functions <- c("table1_ui", "table1_server", "table1_identifier_columns", "prepare_model_data", "df_to_html_table")
+functions <- c("table1_ui", "table1_server", "table1_identifier_columns", "prepare_model_data", "df_to_html_table", "qs_variable_label", "qs_label_note")
 for (expr in parse("shinylive-app/app.R")) {
   if (is.call(expr) && identical(expr[[1]], as.name("<-")) &&
       is.symbol(expr[[2]]) && as.character(expr[[2]]) %in% functions) eval(expr, e)
@@ -15,7 +15,7 @@ e$renderUI <- function(expr) {
   env <- parent.frame()
   function() eval(body, env)
 }
-e$observeEvent <- function(event, handler) {
+e$observeEvent <- function(event, handler, ...) {
   if (identical(substitute(event), quote(input$generate))) {
     fun <- eval(call("function", as.pairlist(alist()), substitute(handler)), parent.frame())
     fun()

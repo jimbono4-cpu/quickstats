@@ -111,6 +111,45 @@ classify_variables <- function(df) {
   data.frame(variable = names(df), type = unname(types), stringsAsFactors = FALSE)
 }
 
+# Variable labels are a standard R attribute (including haven imports).
+qs_variable_label <- function(x) {
+  label <- attr(x, "label", exact = TRUE)
+  if (is.character(label) && length(label) == 1L && !is.na(label)) label else ""
+}
+
+qs_edit_variable <- function(data, var_types, variable, label, new_type) {
+  pos <- match(variable, var_types$variable)
+  if (is.na(pos) || !variable %in% names(data)) stop("Select a valid variable.")
+  old <- data[[variable]]
+  old_type <- var_types$type[pos]
+  if (!identical(new_type, old_type) &&
+      (!old_type %in% c("numeric", "categorical") || !new_type %in% c("numeric", "categorical")))
+    stop("This variable type cannot be changed.")
+  label <- trimws(label)
+  if (identical(new_type, old_type) && identical(label, qs_variable_label(old)))
+    return(list(data = data, var_types = var_types, changed = FALSE))
+  x <- old
+  if (identical(new_type, "numeric") && !identical(old_type, "numeric") && !is.numeric(x)) {
+    converted <- suppressWarnings(as.numeric(as.character(x)))
+    if (any(!is.na(x) & (is.na(converted) | !is.finite(converted))))
+      stop(paste0(variable, ": cannot convert to continuous without losing non-missing values. No changes applied."))
+    x <- converted
+  }
+  # Numeric categoricals retain their original values: the analysis routines
+  # factor them only in the analysis copy. Keep raw names for reproducibility.
+  attr(x, "label") <- if (nzchar(label)) label else NULL
+  data[[variable]] <- x
+  var_types$type[pos] <- new_type
+  list(data = data, var_types = var_types, changed = TRUE)
+}
+
+qs_label_note <- function(data, vars) {
+  vars <- intersect(unique(vars), names(data))
+  labels <- vapply(data[vars], qs_variable_label, character(1))
+  labels <- labels[nzchar(labels)]
+  if (length(labels)) paste0("Variable labels: ", paste(names(labels), labels, sep = " = ", collapse = "; "), ".") else NULL
+}
+
 #' Prepare data for modelling: convert detected categoricals to factor
 prepare_model_data <- function(df, var_types) {
   for (i in seq_len(nrow(var_types))) {
@@ -581,7 +620,7 @@ qs_regression_table_html <- function(res, id = NULL, include_title = TRUE) {
   remaining <- setdiff(names(display_df), desired_order)
   display_df <- display_df[, c(desired_order, remaining), drop = FALSE]
   title <- if (include_title) qs_regression_title(res)
-  df_to_html_table(display_df, title = title, id = id)
+  df_to_html_table(display_df, title = title, id = id, footnote = res$variable_labels)
 }
 
 #' Translate common R model-fitting errors into plain language for
@@ -799,13 +838,17 @@ make_trial_example <- function(n = 300) {
 }
 
 #' Generate summary statistics for a variable
-var_summary <- function(x, name = "") {
+var_summary <- function(x, name = "", type = NULL) {
   n <- length(x)
   n_miss <- sum(is.na(x))
   pct_miss <- round(100 * n_miss / n, 1)
 
-  if (is.numeric(x) && length(unique(na.omit(x))) > 10) {
+  if (is.numeric(x) && (identical(type, "numeric") ||
+                        (is.null(type) && length(unique(na.omit(x))) > 10))) {
     vals <- na.omit(x)
+    if (!length(vals)) return(list(variable = name, type = "numeric", n = n,
+      n_missing = n_miss, pct_missing = pct_miss, mean = NA_real_, sd = NA_real_,
+      median = NA_real_, min = NA_real_, max = NA_real_, n_unique = 0L))
     list(
       variable = name, type = "numeric",
       n = n, n_missing = n_miss, pct_missing = pct_miss,
@@ -980,7 +1023,7 @@ explore_ui <- function(id) {
           hr(),
           h5("Variable Labels"),
           p(class = "text-muted small",
-            "Labels carry through to Table 1 and regression output."),
+            "Labels appear in Table 1 and regression report notes."),
           uiOutput(ns("label_editor"))
         )
       ),
@@ -1021,7 +1064,7 @@ explore_server <- function(id, shared) {
         detected <- if (!is.null(vt) && col %in% vt$variable) {
           vt$type[vt$variable == col]
         } else "unknown"
-        s <- var_summary(df[[col]], col)
+        s <- var_summary(df[[col]], col, detected)
         if (s$type == "numeric") {
           data.frame(
             Variable = s$variable, `Detected Type` = detected,
@@ -1052,16 +1095,8 @@ explore_server <- function(id, shared) {
       if (!(v %in% names(df))) return(NULL)
       x <- df[[v]]
 
-      lbl <- v
-      tryCatch({
-        if (requireNamespace("labelled", quietly = TRUE)) {
-          l <- labelled::var_label(df[[v]])
-          if (!is.null(l)) {
-            shared$pkgs_used <- union(shared$pkgs_used, "labelled")
-            lbl <- paste0(l, " (", v, ")")
-          }
-        }
-      }, error = function(e) NULL)
+      label <- qs_variable_label(x)
+      lbl <- if (nzchar(label)) paste0(label, " (", v, ")") else v
 
       vt <- shared$var_types
       is_cat <- (!is.null(vt) && v %in% vt$variable && vt$type[vt$variable == v] == "categorical") ||
@@ -1117,87 +1152,76 @@ explore_server <- function(id, shared) {
       miss_df[order(-miss_df$Pct_Missing), ]
     }, striped = TRUE, spacing = "s")
 
-    # Variable label + type editor
-    output$label_editor <- renderUI({
+    # Search all variable names, but render only one editor at a time. This
+    # avoids creating thousands of inputs for wide questionnaire datasets.
+    editor_names <- reactiveVal(character())
+    observe({
       req(shared$data)
-      vars <- names(shared$data)
-      vars_show <- head(vars, 15)
-      vt <- shared$var_types
-      editor_rows <- lapply(vars_show, function(v) {
-        current_label <- ""
-        if (requireNamespace("labelled", quietly = TRUE)) {
-          l <- labelled::var_label(shared$data[[v]])
-          if (!is.null(l)) current_label <- l
-        }
-        detected <- if (!is.null(vt) && v %in% vt$variable) {
-          vt$type[vt$variable == v]
-        } else "categorical"
-        type_input <- if (detected %in% c("numeric", "categorical")) {
-          selectInput(ns(paste0("type_", v)), label = NULL,
-                      choices = c("Continuous" = "numeric",
-                                  "Categorical" = "categorical"),
-                      selected = detected, width = "100%")
-        } else {
-          p(class = "text-muted small", paste0("Type: ", detected))
-        }
-        tagList(
-          textInput(ns(paste0("lbl_", v)), label = v,
-                    value = current_label, placeholder = "Enter label..."),
-          type_input
-        )
-      })
+      editor_names(names(shared$data))
+    })
+    output$label_editor <- renderUI({
+      vars <- editor_names()
+      req(length(vars))
       tagList(
-        p(class = "text-muted small",
-          "Type controls how each variable is treated in Table 1 and models",
-          "(continuous: mean/SD, regression slope; categorical: n (%), dummy coding)."),
-        editor_rows,
-        if (length(vars) > 15) p(class = "text-muted small",
-          paste("Showing first 15 of", length(vars), "variables")),
+        p(class = "text-muted small", "Search all", length(vars), "variables by name. Apply each change before selecting another variable."),
+        selectizeInput(ns("edit_var"), "Find variable", choices = vars,
+          selected = if (isTRUE(isolate(input$edit_var) %in% vars)) isolate(input$edit_var) else vars[1],
+          options = list(placeholder = "Type a variable name...", maxOptions = 100)),
+        uiOutput(ns("variable_editor_fields")),
         actionButton(ns("apply_labels"), "Apply Labels & Types", class = "btn-primary btn-sm")
       )
     })
 
+    editor_id <- function(prefix, v) {
+      paste(prefix, shared$data_epoch, match(v, names(shared$data)), sep = "_")
+    }
+    output$variable_editor_fields <- renderUI({
+      req(shared$data, input$edit_var, shared$var_types)
+      v <- input$edit_var
+      req(v %in% names(shared$data))
+      detected <- shared$var_types$type[match(v, shared$var_types$variable)]
+      tagList(
+        textInput(ns(editor_id("label", v)), "Variable label", value = qs_variable_label(shared$data[[v]]),
+                  placeholder = "Enter label..."),
+        if (detected %in% c("numeric", "categorical"))
+          selectInput(ns(editor_id("type", v)), "Analysis type", choices = c("Continuous" = "numeric", "Categorical" = "categorical"), selected = detected, selectize = FALSE)
+        else p(class = "text-muted small", paste("Type:", detected, "(not editable)")),
+        p(class = "text-muted small", "Continuous: numeric summaries and regression slopes. Categorical: counts, percentages and factor coding.")
+      )
+    })
+
     observeEvent(input$apply_labels, {
-      req(shared$data)
-      df <- shared$data
-      vt <- shared$var_types
-      vars <- head(names(df), 15)
-      type_msgs <- character(0)
-      for (v in vars) {
-        # Labels
-        lbl_val <- input[[paste0("lbl_", v)]]
-        if (!is.null(lbl_val) && nchar(trimws(lbl_val)) > 0 &&
-            requireNamespace("labelled", quietly = TRUE)) {
-          shared$pkgs_used <- union(shared$pkgs_used, "labelled")
-          labelled::var_label(df[[v]]) <- trimws(lbl_val)
+      req(shared$data, shared$var_types, input$edit_var)
+      v <- input$edit_var
+      req(v %in% names(shared$data))
+      label <- input[[editor_id("label", v)]]
+      req(!is.null(label))
+      old_type <- shared$var_types$type[match(v, shared$var_types$variable)]
+      new_type <- if (old_type %in% c("numeric", "categorical")) input[[editor_id("type", v)]] else old_type
+      req(!is.null(new_type))
+      tryCatch({
+        edit <- qs_edit_variable(shared$data, shared$var_types, v, label, new_type)
+        if (!edit$changed) {
+          showNotification("No changes to apply.", type = "message")
+          return()
         }
-        # Type overrides
-        new_type <- input[[paste0("type_", v)]]
-        if (is.null(new_type) || is.null(vt) || !(v %in% vt$variable)) next
-        old_type <- vt$type[vt$variable == v]
-        if (new_type == old_type) next
-        if (new_type == "numeric") {
-          # Converting to continuous: the column must be numeric-convertible
-          converted <- suppressWarnings(as.numeric(as.character(df[[v]])))
-          n_new_na <- sum(is.na(converted)) - sum(is.na(df[[v]]))
-          if (all(is.na(converted[!is.na(df[[v]])]))) {
-            type_msgs <- c(type_msgs, paste0(
-              v, ": cannot treat as continuous (values are not numbers) - kept as categorical."))
-            next
-          }
-          if (n_new_na > 0) {
-            type_msgs <- c(type_msgs, paste0(
-              v, ": treated as continuous; ", n_new_na,
-              " non-numeric value(s) became missing."))
-          }
-          df[[v]] <- converted
-        }
-        vt$type[vt$variable == v] <- new_type
-      }
-      shared$data <- df
-      shared$var_types <- vt
-      showNotification("Variable labels and types applied", type = "message")
-      for (m in type_msgs) showNotification(m, type = "warning", duration = 10)
+        # Previous tables, models, plots and settings describe the old data.
+        # Invalidate them together so exports cannot silently reuse stale fits.
+        shared$data <- edit$data
+        shared$var_types <- edit$var_types
+        shared$restore_spec <- NULL
+        shared$model_result <- NULL
+        shared$table1 <- NULL
+        shared$table1_html <- NULL
+        shared$table1_footnote <- NULL
+        shared$plots <- NULL
+        shared$plot_base64_list <- NULL
+        shared$diagnostics_plot <- NULL
+        shared$model_auc <- NULL
+        shared$last_export <- NULL
+        shared$data_epoch <- isolate(shared$data_epoch) + 1L
+        showNotification(paste("Updated", v, "– regenerate any tables or fitted models."), type = "message", duration = 10)
+      }, error = function(e) showNotification(conditionMessage(e), type = "error", duration = 10))
     })
   })
 }
@@ -1307,6 +1331,7 @@ table1_server <- function(id, shared) {
 
     table1_obj <- reactiveVal(NULL)
     table1_n <- reactiveVal(NULL)
+    observeEvent(shared$data_epoch, { table1_obj(NULL); table1_n(NULL) }, ignoreInit = TRUE)
 
     observeEvent(input$generate, {
       req(shared$data)
@@ -1550,7 +1575,8 @@ table1_server <- function(id, shared) {
         table1_obj(tbl_df)
         table1_n(n_total)
         shared$table1 <- tbl_df
-        notes <- "Categorical percentages use available observations; missing percentages use the full column N."
+        notes <- c("Categorical percentages use available observations; missing percentages use the full column N.",
+                   qs_label_note(shared$data, cols))
         if (trial) {
           notes <- c(notes, "Continuous summaries show the available n. Q1 and Q3 are the 25th and 75th percentiles.",
                      "No baseline significance tests are performed in the randomised-trial preset.")
@@ -2171,7 +2197,8 @@ model_server <- function(id, shared) {
         model_tidy(tidy_df)
         shared$model_result <- list(fit=mod,tidy=tidy_df,type=spec$model_type,
           is_binary_mixed=result$binary_mixed, used_robust_se=!is.null(result$robust),
-          binary_risks=binary_risks, repro_spec=spec, population=result$population, eligible_rows=result$eligible)
+          binary_risks=binary_risks, repro_spec=spec, population=result$population, eligible_rows=result$eligible,
+          variable_labels=qs_label_note(shared$data, c(spec$outcome, spec$predictors)))
         n_total <- result$population$n_eligible
         n_used <- result$population$n_used
         n_dropped <- n_total-n_used
@@ -3868,11 +3895,15 @@ results_server <- function(id, shared) {
       data_html <- ""
       if (!is.null(shared$data)) {
         df <- shared$data
+        vt <- shared$var_types
+        if (is.null(vt)) vt <- classify_variables(df)
         data_html <- paste0(
           "<ul>",
           "<li><strong>Rows:</strong> ", nrow(df), "</li>",
           "<li><strong>Columns:</strong> ", ncol(df), "</li>",
-          "<li><strong>Numeric variables:</strong> ", sum(sapply(df, is.numeric)), "</li>",
+          "<li><strong>Continuous analysis variables:</strong> ", sum(vt$type == "numeric"), "</li>",
+          "<li><strong>Categorical analysis variables:</strong> ", sum(vt$type == "categorical"), "</li>",
+          if (any(!vt$type %in% c("numeric", "categorical"))) paste0("<li><strong>Other variables:</strong> ", sum(!vt$type %in% c("numeric", "categorical")), "</li>") else "",
           "<li><strong>Missing values:</strong> ", sum(is.na(df)), "</li>",
           "</ul>")
       }
@@ -3994,10 +4025,15 @@ results_server <- function(id, shared) {
 
       if (!is.null(shared$data)) {
         df <- shared$data
+        vt <- shared$var_types
+        if (is.null(vt)) vt <- classify_variables(df)
         lines <- c(lines,
           "DATA SUMMARY",
           paste0("  Rows: ", nrow(df)),
           paste0("  Columns: ", ncol(df)),
+          paste0("  Continuous analysis variables: ", sum(vt$type == "numeric")),
+          paste0("  Categorical analysis variables: ", sum(vt$type == "categorical")),
+          if (any(!vt$type %in% c("numeric", "categorical"))) paste0("  Other variables: ", sum(!vt$type %in% c("numeric", "categorical"))),
           paste0("  Missing values: ", sum(is.na(df))),
           "")
       }
@@ -4018,7 +4054,8 @@ results_server <- function(id, shared) {
         }
         lines <- c(lines,
           paste0("TABLE 1. CHARACTERISTICS OF PARTICIPANTS (N = ", n_t1, ")"), "",
-          paste(capture.output(print(tbl_txt, row.names = FALSE)), collapse = "\n"), "")
+          paste(capture.output(print(tbl_txt, row.names = FALSE)), collapse = "\n"), "",
+          shared$table1_footnote, "")
       }
 
       if (!is.null(shared$model_result)) {
@@ -4054,7 +4091,8 @@ results_server <- function(id, shared) {
 
         lines <- c(lines,
           paste0("TABLE 2. ", estimate_desc, " (N = ", n_model, ")"), "",
-          paste(capture.output(print(txt_df, row.names = FALSE)), collapse = "\n"), "")
+          paste(capture.output(print(txt_df, row.names = FALSE)), collapse = "\n"), "",
+          res$variable_labels, "")
         # AIC/BIC
         tryCatch({
           aic_val <- tryCatch(round(AIC(res$fit), 1), error = function(e) NULL)

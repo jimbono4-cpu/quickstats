@@ -61,6 +61,6 @@ jobs:
           QUICKSTATS_RENDER_AUDIT: "true"
         run: |
           set -e
-          for suite in tests/validate_statistics.R tests/validate_model_workflows.R tests/validate_binary_risks.R tests/validate_reproduce.R tests/validate_table1_trial.R tests/validate_survival_output.R tests/validate_publication_exports.R tests/validate_regression_export.R; do
+          for suite in tests/validate_statistics.R tests/validate_model_workflows.R tests/validate_binary_risks.R tests/validate_reproduce.R tests/validate_table1_trial.R tests/validate_survival_output.R tests/validate_publication_exports.R tests/validate_regression_export.R tests/validate_variable_editor.R; do
             Rscript "$suite"
           done
