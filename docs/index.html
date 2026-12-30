@@ -8,7 +8,7 @@
 <button class="primary" id="download" disabled><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download</button></header>
 <noscript>Open QuickStats in a browser with JavaScript enabled.</noscript>
 <main class="layout" id="workspace">
-<aside><div class="asideHead bar"><h2>Choose a model</h2><button class="compact" id="closeSetup">Results →</button></div>
+<aside><div class="asideHead bar"><h2>Choose an analysis</h2><button class="compact" id="closeSetup">Results →</button></div>
 <nav id="setupTabs" aria-label="Model settings"><button data-step="variables" aria-pressed="true">Variables</button><button data-step="options">Options</button><button data-step="samplePane">Sample</button></nav>
 <div id="setupBody">
 <div id="variables"><label for="family">Analysis</label><select id="family"><option value="linear">Linear · continuous outcome</option><option value="logistic">Logistic · binary outcome</option><option value="poisson">Poisson · count outcome</option>
@@ -33,7 +33,7 @@
 <label for="filterVar">Filter by</label><select id="filterVar"></select><div id="levels"></div>
 <p id="eligibleN" role="status"></p><label for="sampleGroup">Show sample counts by</label><select id="sampleGroup"></select><p class="small">Review the analysis population under Checks.</p></div></div>
 <div id="runArea"><div id="problem" role="alert"></div><button id="run" class="primary">Run in R</button></div></aside>
-<div id="work"><button class="compact" id="editSetup"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3 6h5m4 0h9M3 18h10m4 0h4M8 3h4v6H8zM13 15h4v6h-4z"/></svg>Choose a model</button>
+<div id="work"><button class="compact" id="editSetup"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3 6h5m4 0h9M3 18h10m4 0h4M8 3h4v6H8zM13 15h4v6h-4z"/></svg>Choose an analysis</button>
 <div id="pending" role="status"><h2 id="stage">Starting R on your device…</h2><p id="stageText">Choose data or edit your model while R starts.</p><div id="pairCount"></div></div>
 
 <section id="results" tabindex="-1" hidden>
