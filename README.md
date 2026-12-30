@@ -1,145 +1,110 @@
-# Quickstats — In-Browser Statistical Analysis
+# QuickStats — statistical analysis in your browser
 
-**A statistical analysis tool that creates publication-ready tables and plots in seconds that runs entirely in your browser. No installation. No server. Your data never leaves your device.**
-
-> **[Launch the app](https://quickstats.tools/)**
+**[quickstats.tools](https://quickstats.tools/)** runs real R in your browser through WebAssembly. Open a dataset, fit a model, and download publication-ready tables, ggplot2 figures and the R code that reproduces them. Nothing is installed and your data never leaves your device.
 
 <p align="center">
-<a href="https://quickstats.tools//">
-  <img src="quickstats.gif" width="900">
-</a>
+  <a href="https://quickstats.tools/"><img src="assets/readme/quickstats-walkthrough.gif" width="900" alt="Walkthrough of QuickStats: linear regression results, a forest plot, a ROC curve, Cox regression, a Kaplan–Meier curve, Table 1, the methods text and the download panel"></a>
 </p>
----
 
-## Why Quickstats?
+## Why QuickStats?
 
-Most statistical tools require installing software, uploading data to a server, or writing code. Quickstats eliminates all three barriers — just open a link and start analysing.
+- **No installation.** R 4.4.1 loads in the page and is ready within seconds.
+- **Private by design.** Analyses run locally; datasets are never uploaded.
+- **Real R, not a re-implementation.** Estimates come from `stats`, `survival`, `MASS`, `nlme` and `lme4`.
+- **Reproducible.** Every result can be downloaded as an R script that regenerates the estimates, figures and tables on your own machine.
+- **Built for reporting.** Forest plots, Word tables and a methods paragraph are produced alongside each analysis.
 
-- **100% private** — your data never leaves your computer. All computation happens on your machine. Analysis powered by [WebR](https://docs.r-wasm.org/webr/latest/), the R language compiled to WebAssembly. This is unlike Jamovi cloud or RStudio cloud which require data to be uploaded to their servers.
-- **No installation** — works in any modern browser (Chrome, Firefox, Edge, Safari). No R, no Python, no setup. 
-- **Publication exports** — editable Word tables, searchable PDF reports, individual 600 dpi PNGs and vector figures.
-- **Run statistical analyses using R without writing R code** 
-- **The first load takes about 30–60 seconds while the analysis environment starts. After this, loading will be much faster.** 
----
+## Supported analyses
 
-## Features
+| Analysis | Effect measure | R function |
+| --- | --- | --- |
+| Table 1 · participant characteristics (up to six groups) | Summaries with missingness | base R |
+| Linear regression | Mean difference | `stats::lm()` |
+| Logistic regression, with ROC curve and AUC | Odds ratio | `stats::glm()` |
+| Modified Poisson regression | Risk ratio | `stats::glm()` with robust SE |
+| Poisson regression, with optional exposure offset | Count or rate ratio | `stats::glm()` |
+| Negative binomial regression | Rate ratio | `MASS::glm.nb()` |
+| Kaplan–Meier survival | Survival and numbers at risk | `survival::survfit()` |
+| Cox regression, with proportional-hazards checks | Hazard ratio | `survival::coxph()` |
+| Linear mixed model · random intercept | Mean difference | `nlme::lme()` |
+| Logistic mixed model · random intercept | Odds ratio | `lme4::glmer()` |
+| Linear regression with multiple imputation (experimental) | Mean difference | pooled by Rubin's rules |
 
-### Step 1 — Upload Data
-Import your dataset in **CSV, Excel (.xlsx), Stata (.dta), SPSS (.sav), SAS (.sas7bdat)**, or R (.rds or .rds) format. Variable labels from Stata/SPSS files are automatically preserved.
+Options include model-based, robust (HC1) or cluster-robust (CR1) standard errors, crude versus adjusted estimates, an interaction term, variance inflation factors, eligibility filters and side-by-side model comparison.
 
-<img width="1887" height="827" alt="image" src="https://github.com/user-attachments/assets/19ce0b2e-d59c-4a75-a906-102308fb31ab" />
+## Data you can open
 
+CSV and other delimited text (`.csv`, `.tsv`, `.txt`, `.tab`, `.psv`, `.dat`), Excel (`.xlsx`, `.xls`), Stata (`.dta`), SPSS (`.sav`, `.zsav`, `.por`), SAS (`.sas7bdat`, `.xpt`) and R data files (`.rds`, `.rda`, `.RData`), up to 50 MB. A synthetic 300-participant trial is built in for trying things out.
 
-### Step 2 — Explore Data
-- View variable distributions with histograms and bar charts
-- Inspect missing data patterns
-- Review detected variable types, override them (continuous vs categorical), and apply labels that carry through to Table 1 and regression output
-- Normality testing (Shapiro-Wilk)
+## What you can download
 
-<img width="1554" height="887" alt="image" src="https://github.com/user-attachments/assets/b2d12b02-14b3-4893-a1ac-6b603cb04291" />
-<img width="1885" height="739" alt="image" src="https://github.com/user-attachments/assets/0d0d0e3d-4bd1-470a-b326-85838dc67c9f" />
-<img width="1887" height="859" alt="image" src="https://github.com/user-attachments/assets/cc2b3341-cb7d-4df3-a3de-ec18c3f36649" />
+- **Tables** as Word (`.docx`) or CSV, or copied to the clipboard.
+- **Figures** as SVG, PNG or a ggplot2 PDF: forest plots for every model, plus ROC, calibration, residual, Q–Q, rootogram, Kaplan–Meier, cumulative incidence and proportional-hazards plots where they apply.
+- **A report** as Word, HTML or plain text, with a drafted methods paragraph.
+- **Reproducible R code** that rebuilds the estimates, the ggplot2 figures and the Word tables (using `flextable` and `officer`).
+- **One ZIP** containing all of the above, the analysis settings and the analysed data.
 
-### Step 3 — Table 1 (Descriptive Statistics)
-- Generate a publication-quality **Table 1** stratified by any grouping variable
-- Continuous variables: mean (SD) or median (IQR) based on optional normality tests
-- Categorical variables: n (%)
-- Optional overall column with sample sizes — e.g. `Overall (N=500)`
-- Chi-squared and t-test / Wilcoxon / ANOVA / Kruskal-Wallis p-values
-- Copy to clipboard for direct pasting into Word
+## Screenshots
 
-<img width="1880" height="878" alt="image" src="https://github.com/user-attachments/assets/5db965b2-a153-4ae4-8280-711a0e4d60d8" />
+| Results | Forest plot |
+| --- | --- |
+| ![Model estimates table for a linear regression](assets/readme/screenshot-results.png) | ![Forest plot of hazard ratios from a Cox regression](assets/readme/screenshot-forest.png) |
+| **Kaplan–Meier curve** | **ROC curve** |
+| ![Kaplan–Meier survival curves by trial arm with numbers at risk](assets/readme/screenshot-kaplan-meier.png) | ![ROC curve and AUC for a logistic regression](assets/readme/screenshot-roc.png) |
+| **Table 1** | **Downloads** |
+| ![Table 1 of participant characteristics by trial arm](assets/readme/screenshot-table1.png) | ![Download panel offering tables, plots, report and R code](assets/readme/screenshot-downloads.png) |
 
-### Step 4 — Regression Models
-| Model | Use case |
-|-------|----------|
-| **Linear regression** | Continuous outcomes |
-| **Logistic regression** | Binary outcomes (odds ratios) plus ROC curve and AUC with 95% CI |
-| **Poisson regression** | Count outcomes (incidence rate ratios) |
-| **Negative binomial** | Overdispersed count outcomes (incidence rate ratios) |
-| **Cox regression** | Time-to-event / survival data (hazard ratios) plus Schoenfeld residuals to test for proportional hazards|
-| **Mixed model** | Clustered / hierarchical data with random effects |
-**Plots** are generated for the fitted model. Forest plots are provided for all models. Figure titles appear below each plot, including below the numbers-at-risk table for Kaplan–Meier figures.
-<img width="1894" height="885" alt="image" src="https://github.com/user-attachments/assets/7a8b01b5-b398-46dc-b26b-910d0b384a8e" />
-<img width="1887" height="883" alt="image" src="https://github.com/user-attachments/assets/7a58f2b7-9cc0-4bea-8be1-bb6a7c9103e7" />
-<img width="1262" height="915" alt="image" src="https://github.com/user-attachments/assets/d682da2f-091f-4094-8981-c5a1c0acd891" />
-<img width="1251" height="466" alt="image" src="https://github.com/user-attachments/assets/59cdcc75-54d2-4e30-a167-c7f0a0339400" />
+<p align="center"><img src="assets/readme/screenshot-mobile.png" width="300" alt="QuickStats on a phone, showing model estimates as cards"></p>
 
-### Step 5 — Results & Export
-- Review all tables and plots in one place
-- **Download as PDF** — searchable text and tables with repeated headers, plus 600 dpi figures at their intended print size
-- **Download as Text** (.txt) — plain text report for easy sharing or archiving
-- **Download as Word** (.docx) — editable report tables and embedded 600 dpi figures
-- **Copy to clipboard** — paste tables directly into Word or Google Docs as formatted HTML
-<img width="1890" height="524" alt="image" src="https://github.com/user-attachments/assets/a67c1d1a-0e60-4f55-b8e6-f495f7896d07" />
-<img width="1815" height="1021" alt="image" src="https://github.com/user-attachments/assets/5e5833d2-3151-407d-83a5-ed7f1d3d90cc" />
+## Quick start
 
-Additional features:
-- **Cluster-robust standard errors** (sandwich estimator) for linear and logistic models
-- **VIF** for multicollinearity diagnostics
-- **Marginal means** (emmeans) for factor predictors
-- **All models automatically generate forest plots** of coefficients, odds ratios, or hazard ratios
-- Automatic generation of plots depending on model chosen. For example, survival plots with option to stratify if you choose Cox model 
-- **Exposure vs outcome** scatter plots with regression lines
-- Automatic confidence intervals and exponentiation for logistic/Cox models
-- Complete-case analysis with eligibility filters and analysed denominators, events and clusters by group
-- **Save and compare two fits:** compare the original fits, or refit both on the same complete rows; the comparison preview does not replace the original fits
-- **Reproduce a model:** save reloadable JSON settings and a standalone R script that verifies the fit against the original results; bring the original data file separately
-- **Binary outcome risks:** modified-Poisson risk ratios with robust uncertainty, plus observed risks and optionally logistic-standardised risks and risk differences on the same rows
-- **Exposure time:** add a positive exposure-time offset for Poisson and negative binomial models; report the selected time unit
-- **Trial Table 1:** show denominators and missing counts by arm, choose the summary for each continuous variable, and omit baseline significance tests. Likely identifiers are excluded by default.
-- **Kaplan–Meier:** export the curve with numbers at risk, and inspect survival estimates and confidence intervals at selected times
-- **Publication files:** export regression or Table 1 CSVs. In Step 4 → Plots, select a figure and download it as a 600 dpi PNG (3,600 pixels wide at 6 inches) or as a resolution-independent vector PDF. For 600 dpi in another document, insert the PNG file at 6 inches wide or smaller and disable image compression if the editor offers that option.
+**Online:** open [quickstats.tools](https://quickstats.tools/), choose *Open data* (or use the built-in trial), pick an analysis and select *Run in R*.
 
----
+**Locally:** the site is static files, so any web server will do.
 
-## Quick Start
+```bash
+git clone https://github.com/jimbono4-cpu/quickstats.git
+cd quickstats
+python -m http.server 8080 --bind 127.0.0.1 --directory docs
+# then open http://127.0.0.1:8080/
+```
 
-1. **Open** the app: [https://quickstats.tools/](https://quickstats.tools/)
-2. **Wait** for R to load in your browser (~30–45 seconds on first visit, faster on reload)
-3. **Upload** a CSV, Excel, Stata, SAS, or SPSS file
-4. **Analyse** — follow the 5-step wizard from exploration to export
+Opening `docs/index.html` directly from disk will not work, because browsers block WebAssembly and module loading from `file://` pages.
 
----
+## Deployment
 
-## Technical Details
+The site is hosted on GitHub Pages at the custom domain in `docs/CNAME`.
 
-| | |
-|---|---|
-| **Runtime** | [Shinylive](https://shinylive.io/) + [WebR](https://docs.r-wasm.org/webr/latest/) (R 4.x compiled to WebAssembly) |
-| **Hosting** | GitHub Pages — static files only, no backend |
-| **Privacy** | Zero data transmission. All processing is client-side. |
-| **Browser support** | Chrome 89+, Firefox 89+, Edge 89+, Safari 16.4+ |
-| **Best on** | Desktop or laptop (WebAssembly is memory-intensive) |
+1. Commit changes under `docs/` and push to `main`.
+2. The *Deploy to GitHub Pages* workflow (`.github/workflows/pages.yml`) publishes the `docs/` folder. There is no build step.
+3. Check the run under the repository's *Actions* tab, then reload the live site.
 
-### R packages used
+To roll back, revert the release commit on `main` (`git revert <sha>` and push), or reset `main` to a known-good commit or tag; the workflow redeploys automatically.
 
-`ggplot2` · `broom` · `survival` · `sandwich` · `lmtest` · `car` · `emmeans` · `lme4` · `nlme` · `haven` · `readxl` · `writexl` · `gridExtra`
+## Repository layout
 
----
-Completely free statistical analysis tool
+| Path | Contents |
+| --- | --- |
+| `docs/` | The published website: the app (`index.html`, `*.js`, `style.css`), the WebR runtime (`webr/`), R package archives (`packs/`), guide pages, `sitemap.xml` and `robots.txt` |
+| `docs/classic/` | The previous Shiny-based version, still available at [quickstats.tools/classic/](https://quickstats.tools/classic/) |
+| `shinylive-app/`, `tests/`, `post-export.*` | Source and tooling for the previous version |
+| `assets/readme/` | Images used in this README |
+
+## Technical details
+
+- **Runtime:** [WebR](https://docs.r-wasm.org/webr/latest/) 0.4.2 (R 4.4.1 compiled to WebAssembly), served from this site with no external requests for computation.
+- **R packages:** ggplot2, survival, nlme, lme4, MASS, readxl and haven, loaded on demand so the first page stays light.
+- **Interface:** plain HTML, CSS and JavaScript with no framework or build step. PapaParse reads delimited text and JSZip assembles Word and ZIP downloads.
+- **Licences:** third-party notices are in `docs/webr/NOTICE.txt`, `docs/JSZip-LICENSE.txt` and `docs/PapaParse-LICENSE.txt`.
 
 ## Privacy
 
-**Your data stays on your device.** Quickstats uses WebAssembly to run R directly in your browser tab. There is no server, no database, and no cookies. We use privacy-friendly, cookie-free analytics ([GoatCounter](https://www.goatcounter.com/)) to count page visits — your uploaded data is never transmitted. When you close the tab, everything is gone.
+All computation happens in your browser. Data files are read locally and are not transmitted. The site records anonymous page views with GoatCounter and uses no cookies. See the [privacy page](https://quickstats.tools/privacy/).
 
----
-⭐ If you find QuickStats useful, please star the project on GitHub.
+## Citation
+
+If you use QuickStats in your research, please cite it using the details in [CITATION.cff](CITATION.cff).
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-## Feature validation
-
-Native R tests are listed in [the CI workflow](.github/workflows/ci.yml). They use synthetic data,
-including known denominators, events, cluster counts, count rates, risk sets and replayable fits.
-Run the browser acceptance test with Playwright Chromium. Serve the local build
-with `python tests/serve_shinylive.py`, then run `node tests/validate_roadmap_browser.js`.
-Optional variables: `QUICKSTATS_URL`, `CHROMIUM_PATH` and `QUICKSTATS_BROWSER_OUT`.
-The test uses `unzip`, `pdfinfo` and `pdftotext` to check downloaded files.
-
-Additional WebR libraries come from the [R 4.4 WebR repository](https://repo.r-wasm.org/bin/emscripten/contrib/4.4/),
-with exact versions and SHA-256 sums in [the dependency lock](tests/webr-added-dependencies.tsv).
-These are standard CRAN packages; the source for each package is available from its
-CRAN package page and source archive.
