@@ -15,3 +15,9 @@ body{height:auto;overflow:visible;grid-template-rows:auto calc(100vh - var(--qs-
 .about .guides a{display:block;padding:12px 14px;border:1px solid #dfe6e9;border-radius:10px;text-decoration:none;background:#f6fbfa}
 .about .guides a:hover{border-color:#0a6b5e}
 .about footer{margin-top:34px;padding-top:16px;border-top:1px solid #dfe6e9;font-size:.9rem;color:#52616f;display:flex;flex-wrap:wrap;gap:6px 18px}
+
+/* Table 1 tick-boxes shown beneath the stratifying variable */
+#variables .tick{display:flex;align-items:center;gap:10px;margin:12px 0 0;font-weight:500;cursor:pointer}
+#variables .tick[hidden]{display:none}
+#variables .tick input{flex:none;margin:0;width:18px;height:18px;accent-color:#006b61}
+#variables #t1allBox{margin:8px 0 16px}

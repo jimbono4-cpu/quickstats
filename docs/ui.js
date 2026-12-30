@@ -68,7 +68,7 @@ function chooseFamily(auto=true){
  $('advanced').hidden=mi||surv||tab||f==='glmm';$('settings').hidden=$('advanced').hidden||f==='mixed'
  $('se').options[0].disabled=f==='risk';$('se').value=f==='risk'?'robust':'standard'
  $('interaction').checked=$('crude').checked=false
- set('yLabel',tab?'Group by (optional)':surv?'Follow-up time':'Outcome')
+ set('yLabel',tab?'Stratify by (optional)':surv?'Follow-up time':'Outcome')
  set('xLabel',tab?'Characteristics':km?'Group by (optional)':'Predictors')
  populate('outcome',c=>eligible(c,f),tab?'Overall':'Choose a variable',families[f].example)
  populate('status',c=>c.usable&&c.levels.length===2,'Choose a variable','cv_event')
@@ -244,7 +244,7 @@ async function fit(scroll){
   }
   view='table';render()
   model.rendered=performance.now()-began;performance.mark('qs-results');set('timing','R analysis · '+model.elapsed+' ms   /   Results ready · '+Math.round(model.rendered)+' ms');
-  setupOpen(false);if(scroll)$('results').focus({preventScroll:true})
+  if(scroll){setupOpen(false);$('results').focus({preventScroll:true})}
  }catch(e){
   if(!active())return
   invalidate()
