@@ -1,5 +1,6 @@
 User-agent: *
 Allow: /
 Disallow: /edit/
+Disallow: /classic/edit/
 
 Sitemap: https://quickstats.tools/sitemap.xml

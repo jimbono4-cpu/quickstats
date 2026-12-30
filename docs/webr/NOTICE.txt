@@ -1,0 +1,10 @@
+QuickStats uses WebR 0.4.2 with R 4.4.1. The application hosts the files needed for stats::lm and stats::glm locally.
+WebR release and source: https://github.com/r-wasm/webr/tree/v0.4.2
+R source: https://cran.r-project.org/src/base/R-4/R-4.4.1.tar.gz
+QuickStats runtime bundle and origin of the local R.bin.js range-request adjustment: https://github.com/jimbono4-cpu/quickstats/tree/85f4e6e179a32e969d8b70c8b9fd637e0d9cc4e1/docs/shinylive/webr
+R is copyright the R Foundation for Statistical Computing and contributors. See GPL-2.txt and GPL-3.txt and the original source distributions for component licences.
+
+Optional packages from the WebR package distribution include ggplot2 3.5.2, survival 3.8-3, nlme 3.1-168 and dependencies. The compressed package archives in packs retain individual DESCRIPTION and licence files. Corresponding R package sources are available from https://cran.r-project.org/src/contrib/ and https://cran.r-project.org/src/contrib/Archive/ under each package name. The graphics devices use Noto fonts supplied with WebR.
+Import archives include readxl 1.4.5 and haven 2.5.4 and their dependencies. See https://readxl.tidyverse.org/ and https://haven.tidyverse.org/ for upstream code and documentation.
+
+Additional optional R packages include MASS (glm.nb) and lme4 (glmer). See the bundled package DESCRIPTION and licence files for authorship and terms.

@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- CSP: makes the privacy promise enforceable — scripts only from this
+         site + GoatCounter; network connections only to this site, the WebR
+         package repo, and GoatCounter. Uploaded data cannot be sent anywhere
+         else even if malicious content were injected. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://gc.zgo.at blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://jimbono4.goatcounter.com; font-src 'self' data:; connect-src 'self' https://repo.r-wasm.org http://repo.r-wasm.org https://jimbono4.goatcounter.com; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Run R in the Browser – QuickStats Statistical Analysis Tool</title>
+    <meta name="description" content="Free statistical analysis in your browser: publication-ready Table 1 generator, linear, logistic (with ROC/AUC), Poisson, Cox and mixed models. Powered by R via WebAssembly — no installation, no sign-up, your data never leaves your device.">
+    <meta name="keywords" content="run R in browser, WebR, statistical analysis tool, statistics online, data analysis tool, R statistics online, regression, logistic regression, Cox regression, mixed models, descriptive statistics, Table 1, forest plot, free statistics tool, online statistics calculator">
+    <meta name="robots" content="noindex, follow">
+    <link rel="canonical" href="https://quickstats.tools/">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://quickstats.tools/">
+    <meta property="og:title" content="QuickStats – Free Online Regression & Statistics Calculator">
+    <meta property="og:description" content="Run linear, logistic, Cox & mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device.">
+    <meta property="og:image" content="https://quickstats.tools/og-image.png">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="QuickStats – Free Online Regression & Statistics Calculator">
+    <meta name="twitter:description" content="Run linear, logistic, Cox & mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device.">
+    <meta name="twitter:image" content="https://quickstats.tools/og-image.png">
+
+    <!-- Structured Data: WebApplication -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "QuickStats",
+      "url": "https://quickstats.tools/",
+      "description": "Run R statistical analyses directly in the browser using WebR. Upload datasets and generate publication-ready statistical tables and plots with no installation required.",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Any",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "browserRequirements": "Requires a modern browser with WebAssembly support"
+    }
+    </script>
+    <!-- Structured Data: FAQPage -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is WebR?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I run R without installing it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is my data uploaded to a server?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. All analysis runs locally in your browser using WebAssembly, so your data never leaves your computer."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What statistical analyses can I run?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "QuickStats supports linear regression, logistic regression, Cox regression, mixed-effects models, descriptive statistics (Table 1), forest plots, diagnostic plots, and more."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is QuickStats free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub."
+          }
+        }
+      ]
+    }
+    </script>
+
+    <link rel="modulepreload" href="./shinylive/shinylive.js">
+    <link rel="preload" href="./shinylive/webr/R.bin.wasm" as="fetch" crossorigin>
+    <link rel="preload" href="./shinylive/webr/library.data.gz" as="fetch" crossorigin>
+    <script src="./shinylive/load-shinylive-sw.js" type="module"></script>
+    <script type="module">
+      import { runExportedApp } from "./shinylive/shinylive.js";
+      runExportedApp({ id: "root", appEngine: "r", relPath: "" });
+    </script>
+    <link rel="stylesheet" href="./shinylive/style-resets.css" />
+    <link rel="stylesheet" href="./shinylive/shinylive.css" />
+    <style>
+      /* Hide Shinylive default loading screen (grey hexagon spinner) */
+      .loading-wrapper,
+      .shinylive-viewer .loading-wrapper,
+      .loading-animation {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        width: 0 !important;
+        height: 0 !important;
+        overflow: hidden !important;
+      }
+      /* Our preloader: max z-index, fully opaque, covers everything */
+      .app-preloader {
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        display: flex !important; flex-direction: column;
+        align-items: center; justify-content: center;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white; font-family: "Segoe UI", Tahoma, sans-serif;
+        z-index: 2147483647; /* max 32-bit int — on top of everything */
+        transition: opacity 0.5s;
+      }
+      .app-preloader h1 { font-size: 28px; margin-bottom: 10px; font-weight: 300; }
+      .app-preloader p { font-size: 15px; opacity: 0.85; }
+      .preloader-bar {
+        width: 300px; height: 6px; background: rgba(255,255,255,0.2);
+        border-radius: 3px; overflow: hidden; margin-top: 24px;
+      }
+      .preloader-bar-fill {
+        height: 100%; width: 0%; background: white; border-radius: 3px;
+        transition: width 0.4s ease;
+      }
+      .preloader-pct {
+        font-size: 14px; margin-top: 12px; font-weight: 500; opacity: 0.9;
+      }
+      .preloader-status {
+        font-size: 12px; margin-top: 6px; opacity: 0.6;
+      }
+      .app-preloader.hidden { opacity: 0; pointer-events: none; }
+      /* Feedback link */
+      .feedback-link {
+        position: fixed; top: 12px; right: 16px;
+        font-family: "Segoe UI", Tahoma, sans-serif;
+        font-size: 12px; z-index: 1000;
+        opacity: 0; transition: opacity 0.5s;
+      }
+      .feedback-link.visible { opacity: 1; }
+      .feedback-link a {
+        color: #667eea; text-decoration: none;
+        background: rgba(255,255,255,0.92); padding: 5px 10px;
+        border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,0.12);
+      }
+      .feedback-link a:hover { text-decoration: underline; }
+      /* SEO content: visible to crawlers, hidden once app loads */
+      #seo-content {
+        max-width: 740px; margin: 40px auto; padding: 20px 24px;
+        font-family: "Segoe UI", Tahoma, sans-serif; color: #333;
+        line-height: 1.6;
+      }
+      #seo-content h1 { font-size: 26px; color: #4a5568; margin-bottom: 12px; }
+      #seo-content h2 { font-size: 20px; color: #4a5568; margin-top: 28px; margin-bottom: 8px; }
+      #seo-content h3 { font-size: 16px; color: #555; margin-top: 16px; margin-bottom: 4px; }
+      #seo-content ul { padding-left: 20px; }
+      #seo-content li { margin-bottom: 4px; }
+      #seo-content p { margin-bottom: 10px; }
+      #seo-content.hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="seo-content">
+      <h1>Run R in the Browser with QuickStats</h1>
+      <p>QuickStats is a browser-based statistical analysis tool powered by WebR. Upload datasets and generate statistical summaries, plots and publication-ready tables without installing R.</p>
+      <ul>
+        <li>Run R directly in the browser</li>
+        <li>No R installation required</li>
+        <li>Generate statistical tables and plots instantly</li>
+        <li>Your data never leaves your computer</li>
+      </ul>
+
+      <h2>Online Statistical Analysis Tool</h2>
+      <p>QuickStats allows researchers, students and analysts to run statistical analyses directly in the browser.</p>
+      <ul>
+        <li>Descriptive statistics and publication-ready Table 1</li>
+        <li>Linear, logistic, Cox and mixed-effects regression</li>
+        <li>Forest plots, diagnostic plots and data visualisations</li>
+        <li>Export to PDF, Word or plain text</li>
+      </ul>
+
+      <h2>Frequently Asked Questions</h2>
+      <h3>What is WebR?</h3>
+      <p>WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers.</p>
+      <h3>Can I run R without installing it?</h3>
+      <p>Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software.</p>
+      <h3>Is my data uploaded?</h3>
+      <p>No. All analysis runs locally in your browser, so your data never leaves your computer.</p>
+      <h3>What statistical analyses can I run?</h3>
+      <p>QuickStats supports linear regression, logistic regression, Cox regression, mixed-effects models, descriptive statistics (Table 1), forest plots, diagnostic plots, and more.</p>
+      <h3>Is QuickStats free?</h3>
+      <p>Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub.</p>
+
+      <p>If you need a statistical analysis tool without installing R, QuickStats provides a simple way to run R directly in the browser using WebR.</p>
+
+      <h2>Guides to specific analyses</h2>
+      <ul>
+        <li><a href="/table-1-generator/">Free Table 1 generator</a> — summarise baseline characteristics by study group and copy your table to Word</li>
+        <li><a href="/logistic-regression-calculator/">Logistic regression calculator</a> — odds ratios, forest plot, ROC curve and AUC</li>
+        <li><a href="/cox-regression-calculator/">Cox regression and Kaplan-Meier curves</a> &middot; hazard ratios, numbers at risk and survival estimates</li>
+        <li><a href="/free-spss-alternative/">Free SPSS alternative</a> — opens .sav files directly in the browser</li>
+        <li><a href="/privacy/">Privacy</a> — how "your data never leaves your browser" is technically enforced</li>
+      </ul>
+
+      <noscript>
+        <p><strong>JavaScript is required to run this application.</strong> Please enable JavaScript and reload the page.</p>
+      </noscript>
+    </div>
+    <div style="height: 100vh; width: 100vw" id="root"></div>
+    <!-- Preloader AFTER #root so it paints on top in document order -->
+    <div class="app-preloader" id="preloader">
+      <h1>QuickStats</h1>
+      <p style="font-size:17px; max-width:480px; text-align:center; line-height:1.5; opacity:0.95;">Starting the analysis engine&hellip;<br>This tool runs R directly in your browser using WebR. The first load takes about 30&ndash;60 seconds while the analysis environment starts. After this, loading will be much faster.</p>
+      <div class="preloader-bar"><div class="preloader-bar-fill" id="pbar"></div></div>
+      <div class="preloader-pct" id="ppct">0%</div>
+      <div class="preloader-status" id="pstatus" role="status" aria-live="polite">Connecting...</div>
+      <p style="font-size:13px; margin-top:24px; opacity:0.55;">All analysis runs locally in your browser &mdash; your data never leaves your computer.</p>
+    </div>
+    <script>
+    (function() {
+      var bar = document.getElementById("pbar");
+      var pctEl = document.getElementById("ppct");
+      var statusEl = document.getElementById("pstatus");
+      var done = false;
+      var failed = false;
+      var startTime = Date.now();
+      var expectedMs = 45000;
+      var timeoutMs = 150000; /* give up after 2.5 minutes */
+
+      function showLoadFailure(msg) {
+        if (done || failed) return;
+        failed = true;
+        var pre = document.getElementById("preloader");
+        if (!pre) return;
+        pre.innerHTML =
+          '<h1>QuickStats could not start</h1>' +
+          '<p style="font-size:15px; max-width:480px; text-align:center; line-height:1.6;">' + msg + '</p>' +
+          '<p style="font-size:14px; max-width:480px; text-align:center; line-height:1.6; opacity:0.85;">' +
+          'QuickStats needs a modern browser with WebAssembly support ' +
+          '(Chrome 89+, Firefox 89+, Edge 89+, Safari 16.4+) and a working internet ' +
+          'connection for the first load.</p>' +
+          '<button onclick="location.reload()" style="margin-top:18px; padding:10px 24px; ' +
+          'font-size:15px; border:none; border-radius:6px; cursor:pointer; ' +
+          'background:white; color:#667eea; font-weight:600;">Try again</button>';
+      }
+
+      /* Browsers without WebAssembly can never load the app — say so immediately */
+      if (typeof WebAssembly !== "object") {
+        showLoadFailure("Your browser does not support WebAssembly, which QuickStats needs to run R locally.");
+        return;
+      }
+
+      var stages = [
+        { at: 0,  lbl: "Connecting..." },
+        { at: 5,  lbl: "Downloading R engine..." },
+        { at: 20, lbl: "Loading R libraries..." },
+        { at: 45, lbl: "Compiling WebAssembly..." },
+        { at: 65, lbl: "Starting R worker..." },
+        { at: 85, lbl: "Initializing Shiny app..." }
+      ];
+
+      function getStageLabel(pct) {
+        var lbl = stages[0].lbl;
+        for (var i = 0; i < stages.length; i++) {
+          if (pct >= stages[i].at) lbl = stages[i].lbl;
+        }
+        return lbl;
+      }
+
+      function tick() {
+        if (done || failed) return;
+        var elapsed = Date.now() - startTime;
+        if (elapsed > timeoutMs) {
+          showLoadFailure("The analysis engine did not finish loading. This can happen on a slow or interrupted connection, or if your browser ran out of memory.");
+          return;
+        }
+        var t = Math.min(elapsed / expectedMs, 1);
+        var pct = Math.round(99 * (1 - Math.pow(1 - t, 1.8)));
+        if (pct > 99) pct = 99;
+
+        if (bar) bar.style.width = pct + "%";
+        if (pctEl) pctEl.textContent = pct + "%";
+        if (statusEl) statusEl.textContent = getStageLabel(pct);
+
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+
+      /* Detect when Shinylive finishes loading:
+         Shinylive removes .loading-wrapper from the DOM once the app iframe
+         is ready. We also check for an iframe with content as a fallback.
+         NOTE: #next_step is inside an iframe so getElementById cannot reach it. */
+      function dismissPreloader() {
+        if (done) return;
+        done = true;
+        if (bar) bar.style.width = "100%";
+        if (pctEl) pctEl.textContent = "100%";
+        if (statusEl) statusEl.textContent = "Ready!";
+        var seo = document.getElementById("seo-content");
+        if (seo) seo.classList.add("hidden");
+        var pre = document.getElementById("preloader");
+        if (pre) {
+          setTimeout(function() {
+            pre.classList.add("hidden");
+            setTimeout(function() { pre.remove(); var fb = document.getElementById("feedbackLink"); if (fb) fb.classList.add("visible"); var sl = document.getElementById("starLink"); if (sl) sl.classList.add("visible"); }, 600);
+          }, 400);
+        }
+      }
+
+      function checkShinyReady() {
+        if (done || failed) return;
+        var root = document.getElementById("root");
+        /* Method 1: loading-wrapper is gone (Shinylive removed it) */
+        var lw = root ? root.querySelector(".loading-wrapper") : null;
+        var viewer = root ? root.querySelector(".shinylive-viewer") : null;
+        if (viewer && !lw) {
+          dismissPreloader();
+          return;
+        }
+        /* Method 2: iframe exists and has loaded (src set or contentWindow) */
+        var iframe = root ? root.querySelector("iframe") : null;
+        if (iframe && iframe.contentWindow) {
+          try {
+            var iframeBody = iframe.contentDocument && iframe.contentDocument.body;
+            if (iframeBody && iframeBody.children.length > 0) {
+              dismissPreloader();
+              return;
+            }
+          } catch(e) { /* cross-origin — fall through */ }
+        }
+        setTimeout(checkShinyReady, 500);
+      }
+      setTimeout(checkShinyReady, 2000);
+    })();
+    </script>
+    <div class="feedback-link" id="feedbackLink">
+      <a href="https://github.com/jimbono4-cpu/quickstats/issues/new" target="_blank" rel="noopener">Feedback &amp; Bug Reports</a>
+    </div>
+    <div class="feedback-link" id="starLink" style="right:200px;">
+      <a href="https://github.com/jimbono4-cpu/quickstats" target="_blank" rel="noopener">&#11088; Star on GitHub</a>
+    </div>
+    <!-- Persistent footer below the app: internal links for users and crawlers -->
+    <footer style="border-top: 1px solid #e2e8f0; padding: 18px 24px; font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 13px; color: #4a5568; background: #fff;">
+      <nav aria-label="Site pages" style="display: flex; flex-wrap: wrap; gap: 6px 16px;">
+        <a href="/table-1-generator/" style="color: #5a67d8; text-decoration: none;">Table 1 generator</a>
+        <a href="/logistic-regression-calculator/" style="color: #5a67d8; text-decoration: none;">Logistic regression calculator</a>
+        <a href="/cox-regression-calculator/" style="color: #5a67d8; text-decoration: none;">Cox regression &amp; survival</a>
+        <a href="/free-spss-alternative/" style="color: #5a67d8; text-decoration: none;">Free SPSS alternative</a>
+        <a href="/privacy/" style="color: #5a67d8; text-decoration: none;">Privacy</a>
+        <a href="https://github.com/jimbono4-cpu/quickstats" rel="noopener" style="color: #5a67d8; text-decoration: none;">Open source (MIT)</a>
+      </nav>
+    </footer>
+    <script data-goatcounter="https://jimbono4.goatcounter.com/count"
+            async src="https://gc.zgo.at/count.js"></script>
+  </body>
+</html>

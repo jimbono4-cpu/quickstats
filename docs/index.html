@@ -1,368 +1,103 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <!-- CSP: makes the privacy promise enforceable — scripts only from this
-         site + GoatCounter; network connections only to this site, the WebR
-         package repo, and GoatCounter. Uploaded data cannot be sent anywhere
-         else even if malicious content were injected. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://gc.zgo.at blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://jimbono4.goatcounter.com; font-src 'self' data:; connect-src 'self' https://repo.r-wasm.org http://repo.r-wasm.org https://jimbono4.goatcounter.com; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Run R in the Browser – QuickStats Statistical Analysis Tool</title>
-    <meta name="description" content="Free statistical analysis in your browser: publication-ready Table 1 generator, linear, logistic (with ROC/AUC), Poisson, Cox and mixed models. Powered by R via WebAssembly — no installation, no sign-up, your data never leaves your device.">
-    <meta name="keywords" content="run R in browser, WebR, statistical analysis tool, statistics online, data analysis tool, R statistics online, regression, logistic regression, Cox regression, mixed models, descriptive statistics, Table 1, forest plot, free statistics tool, online statistics calculator">
-    <meta name="robots" content="index, follow">
-    <link rel="canonical" href="https://quickstats.tools/">
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://gc.zgo.at; connect-src 'self' https://jimbono4.goatcounter.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://jimbono4.goatcounter.com; object-src 'none'; base-uri 'none'">
+<link rel="modulepreload" href="./webr/webr.mjs"><script src="engine.js" defer></script><title>Run R in the Browser – QuickStats Statistical Analysis Tool</title><meta name="description" content="Free statistical analysis in your browser: publication-ready Table 1 generator, linear, logistic (with ROC/AUC), Poisson, Cox and mixed models. Powered by R via WebAssembly — no installation, no sign-up, your data never leaves your device."><meta name="robots" content="index, follow"><link rel="canonical" href="https://quickstats.tools/"><meta property="og:type" content="website"><meta property="og:site_name" content="QuickStats"><meta property="og:url" content="https://quickstats.tools/"><meta property="og:title" content="QuickStats – Free Online Regression &amp; Statistics Calculator"><meta property="og:description" content="Run linear, logistic, Cox &amp; mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device."><meta property="og:image" content="https://quickstats.tools/og-image.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="QuickStats – Free Online Regression &amp; Statistics Calculator"><meta name="twitter:description" content="Run linear, logistic, Cox &amp; mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device."><meta name="twitter:image" content="https://quickstats.tools/og-image.png"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><meta name="theme-color" content="#006b61"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="site.css"><script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "QuickStats", "url": "https://quickstats.tools/", "description": "Run R statistical analyses directly in the browser using WebR. Open a dataset and generate publication-ready statistical tables, ggplot2 figures and reproducible R code with no installation required.", "applicationCategory": "EducationalApplication", "operatingSystem": "Any", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "browserRequirements": "Requires a modern browser with WebAssembly support", "image": "https://quickstats.tools/og-image.png", "isAccessibleForFree": true, "featureList": ["Table 1 of participant characteristics", "Linear regression", "Logistic regression with ROC curve and AUC", "Poisson and negative binomial regression", "Risk ratios by modified Poisson regression", "Cox regression", "Kaplan–Meier survival curves", "Random-intercept linear and logistic mixed models", "Multiple imputation", "Forest plots", "Reproducible R code download", "Word, CSV, SVG, PNG and PDF export"]}</script><script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is WebR?", "acceptedAnswer": {"@type": "Answer", "text": "WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers."}}, {"@type": "Question", "name": "Can I run R without installing it?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software."}}, {"@type": "Question", "name": "Is my data uploaded to a server?", "acceptedAnswer": {"@type": "Answer", "text": "No. All analysis runs locally in your browser using WebAssembly, so your data never leaves your computer."}}, {"@type": "Question", "name": "What statistical analyses can I run?", "acceptedAnswer": {"@type": "Answer", "text": "QuickStats supports linear, logistic, Poisson, negative binomial and modified Poisson (risk ratio) regression, Cox regression and Kaplan–Meier survival curves, random-intercept linear and logistic mixed models, multiple imputation, descriptive statistics (Table 1), forest plots, ROC curves and diagnostic plots."}}, {"@type": "Question", "name": "Which data files can I open?", "acceptedAnswer": {"@type": "Answer", "text": "CSV and other delimited text, Excel (.xlsx, .xls), Stata (.dta), SPSS (.sav, .zsav, .por), SAS (.sas7bdat, .xpt) and R data files (.rds, .rda), up to 50 MB."}}, {"@type": "Question", "name": "Can I reproduce the results in R?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Every analysis can be downloaded as an R script that regenerates the estimates, the ggplot2 figures and the Word tables built with flextable and officer."}}, {"@type": "Question", "name": "Is QuickStats free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub."}}]}</script></head><body>
+<header><a class="brand" href="./"><svg width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#006e61"/><path d="M8 24V17M16 24V12M24 24V7" stroke="white" stroke-width="4"/></svg>QuickStats</a>
+<button id="dataBtn" title="Preview data or switch dataset"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3 4h18v16H3z M3 9h18M3 14h18M9 4v16M15 4v16"/></svg><strong id="name">Synthetic trial</strong><span id="size"></span>⌄</button>
+<div class="spacer"></div><span class="tag" role="status" id="runtime">Starting R…</span><button id="retry" hidden>Reload</button>
+<label class="upload"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/></svg>Open data<input type="file" id="file" aria-label="Open data"></label>
+<button class="primary" id="download" disabled><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download</button></header>
+<noscript>Open QuickStats in a browser with JavaScript enabled.</noscript>
+<main class="layout" id="workspace">
+<aside><div class="asideHead bar"><h2>Model setup</h2><button class="compact" id="closeSetup">Results →</button></div>
+<nav id="setupTabs" aria-label="Model settings"><button data-step="variables" aria-pressed="true">Variables</button><button data-step="options">Options</button><button data-step="samplePane">Sample</button></nav>
+<div id="setupBody">
+<div id="variables"><label for="family">Analysis</label><select id="family"><option value="linear">Linear · continuous outcome</option><option value="logistic">Logistic · binary outcome</option><option value="poisson">Poisson · count outcome</option>
+<option value="risk">Risk ratios · modified Poisson</option><option value="table1">Table 1 · characteristics</option><option value="km">Kaplan–Meier · survival</option><option value="cox">Cox · hazard ratios</option><option value="mixed">Linear · random intercept</option><option value="impute">Linear · multiple imputation</option><option value="negbin">Negative binomial · counts</option><option value="glmm">Logistic · random intercept</option></select>
+<label id="yLabel" for="outcome">Outcome</label><select id="outcome"></select>
+<div id="statusBox" hidden><label for="status">Event indicator</label><select id="status"></select></div>
+<div id="eventBox" hidden><label for="event">Event to model</label><select id="event"></select></div><p id="codeHint" class="small"></p>
+<div id="offsetBox" hidden><label for="exposure">Exposure offset</label><select id="exposure"></select><label id="unitBox" hidden>Unit of exposure<input id="unit" placeholder="e.g. person-months" maxlength="50"></label></div>
+<div id="clusterBox" hidden><label for="cluster">Cluster identifier</label><select id="cluster"></select></div>
+<div class="bar"><h3><span id="xLabel">Predictors</span> <span id="number"></span></h3><button class="link" id="clear">Clear all</button></div>
+<input id="search" type="search" placeholder="Find a variable" aria-label="Find a variable">
+<div id="choices"></div></div>
+<div id="options" hidden><h3>Estimation</h3><p class="small" id="familyHint"></p><div id="settings"><label for="se">Standard errors</label><select id="se"><option value="standard">Model-based</option><option value="robust">Robust · HC1</option><option value="cluster">Clustered · CR1</option></select></div>
+<div id="advanced"><label><input type="checkbox" id="crude"> Compare crude and adjusted</label>
+<label><input type="checkbox" id="interaction"> Include interaction</label><p id="pair" class="small"></p></div>
+<div id="miBox" hidden><label for="draws">Imputations (2–100)</label><input type="number" id="draws" value="20" min="2" max="100"><label for="seed">Random seed</label><input type="number" id="seed" value="1234" min="0"></div>
 
-    <!-- Open Graph -->
-    <meta property="og:type" content="website">
-    <meta property="og:url" content="https://quickstats.tools/">
-    <meta property="og:title" content="QuickStats – Free Online Regression & Statistics Calculator">
-    <meta property="og:description" content="Run linear, logistic, Cox & mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device.">
-    <meta property="og:image" content="https://quickstats.tools/og-image.png">
+<label id="vifBox"><input type="checkbox" id="vif"> Check collinearity (VIF)</label>
+<p class="small">You can edit predictor types and reference categories under Variables. Check numeric codes carefully.</p>
+</div>
+<div id="samplePane" hidden><h3>Eligibility</h3><p class="small">Include selected categories before handling missing values. Missing values in a filter are excluded.</p>
+<label for="filterVar">Filter by</label><select id="filterVar"></select><div id="levels"></div>
+<p id="eligibleN" role="status"></p><label for="sampleGroup">Show sample counts by</label><select id="sampleGroup"></select><p class="small">Review the analysis population under Checks.</p></div></div>
+<div id="runArea"><div id="problem" role="alert"></div><button id="run" class="primary">Run in R</button></div></aside>
+<div id="work"><button class="compact" id="editSetup"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3 6h5m4 0h9M3 18h10m4 0h4M8 3h4v6H8zM13 15h4v6h-4z"/></svg>Model setup</button>
+<div id="pending" role="status"><h2 id="stage">Starting R on your device…</h2><p id="stageText">Choose data or edit your model while R starts.</p><div id="pairCount"></div></div>
 
-    <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="QuickStats – Free Online Regression & Statistics Calculator">
-    <meta name="twitter:description" content="Run linear, logistic, Cox & mixed-effects regression plus publication-ready Table 1 — free in your browser. No install, no sign-up, your data never leaves your device.">
-    <meta name="twitter:image" content="https://quickstats.tools/og-image.png">
-
-    <!-- Structured Data: WebApplication -->
-    <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "WebApplication",
-      "name": "QuickStats",
-      "url": "https://quickstats.tools/",
-      "description": "Run R statistical analyses directly in the browser using WebR. Upload datasets and generate publication-ready statistical tables and plots with no installation required.",
-      "applicationCategory": "EducationalApplication",
-      "operatingSystem": "Any",
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-      "browserRequirements": "Requires a modern browser with WebAssembly support"
-    }
-    </script>
-    <!-- Structured Data: FAQPage -->
-    <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is WebR?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can I run R without installing it?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is my data uploaded to a server?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. All analysis runs locally in your browser using WebAssembly, so your data never leaves your computer."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What statistical analyses can I run?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "QuickStats supports linear regression, logistic regression, Cox regression, mixed-effects models, descriptive statistics (Table 1), forest plots, diagnostic plots, and more."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is QuickStats free?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub."
-          }
-        }
-      ]
-    }
-    </script>
-
-    <link rel="modulepreload" href="./shinylive/shinylive.js">
-    <link rel="preload" href="./shinylive/webr/R.bin.wasm" as="fetch" crossorigin>
-    <link rel="preload" href="./shinylive/webr/library.data.gz" as="fetch" crossorigin>
-    <script src="./shinylive/load-shinylive-sw.js" type="module"></script>
-    <script type="module">
-      import { runExportedApp } from "./shinylive/shinylive.js";
-      runExportedApp({ id: "root", appEngine: "r", relPath: "" });
-    </script>
-    <link rel="stylesheet" href="./shinylive/style-resets.css" />
-    <link rel="stylesheet" href="./shinylive/shinylive.css" />
-    <style>
-      /* Hide Shinylive default loading screen (grey hexagon spinner) */
-      .loading-wrapper,
-      .shinylive-viewer .loading-wrapper,
-      .loading-animation {
-        display: none !important;
-        visibility: hidden !important;
-        opacity: 0 !important;
-        width: 0 !important;
-        height: 0 !important;
-        overflow: hidden !important;
-      }
-      /* Our preloader: max z-index, fully opaque, covers everything */
-      .app-preloader {
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        display: flex !important; flex-direction: column;
-        align-items: center; justify-content: center;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        color: white; font-family: "Segoe UI", Tahoma, sans-serif;
-        z-index: 2147483647; /* max 32-bit int — on top of everything */
-        transition: opacity 0.5s;
-      }
-      .app-preloader h1 { font-size: 28px; margin-bottom: 10px; font-weight: 300; }
-      .app-preloader p { font-size: 15px; opacity: 0.85; }
-      .preloader-bar {
-        width: 300px; height: 6px; background: rgba(255,255,255,0.2);
-        border-radius: 3px; overflow: hidden; margin-top: 24px;
-      }
-      .preloader-bar-fill {
-        height: 100%; width: 0%; background: white; border-radius: 3px;
-        transition: width 0.4s ease;
-      }
-      .preloader-pct {
-        font-size: 14px; margin-top: 12px; font-weight: 500; opacity: 0.9;
-      }
-      .preloader-status {
-        font-size: 12px; margin-top: 6px; opacity: 0.6;
-      }
-      .app-preloader.hidden { opacity: 0; pointer-events: none; }
-      /* Feedback link */
-      .feedback-link {
-        position: fixed; top: 12px; right: 16px;
-        font-family: "Segoe UI", Tahoma, sans-serif;
-        font-size: 12px; z-index: 1000;
-        opacity: 0; transition: opacity 0.5s;
-      }
-      .feedback-link.visible { opacity: 1; }
-      .feedback-link a {
-        color: #667eea; text-decoration: none;
-        background: rgba(255,255,255,0.92); padding: 5px 10px;
-        border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,0.12);
-      }
-      .feedback-link a:hover { text-decoration: underline; }
-      /* SEO content: visible to crawlers, hidden once app loads */
-      #seo-content {
-        max-width: 740px; margin: 40px auto; padding: 20px 24px;
-        font-family: "Segoe UI", Tahoma, sans-serif; color: #333;
-        line-height: 1.6;
-      }
-      #seo-content h1 { font-size: 26px; color: #4a5568; margin-bottom: 12px; }
-      #seo-content h2 { font-size: 20px; color: #4a5568; margin-top: 28px; margin-bottom: 8px; }
-      #seo-content h3 { font-size: 16px; color: #555; margin-top: 16px; margin-bottom: 4px; }
-      #seo-content ul { padding-left: 20px; }
-      #seo-content li { margin-bottom: 4px; }
-      #seo-content p { margin-bottom: 10px; }
-      #seo-content.hidden { display: none; }
-    </style>
-  </head>
-  <body>
-    <div id="seo-content">
-      <h1>Run R in the Browser with QuickStats</h1>
-      <p>QuickStats is a browser-based statistical analysis tool powered by WebR. Upload datasets and generate statistical summaries, plots and publication-ready tables without installing R.</p>
-      <ul>
-        <li>Run R directly in the browser</li>
-        <li>No R installation required</li>
-        <li>Generate statistical tables and plots instantly</li>
-        <li>Your data never leaves your computer</li>
-      </ul>
-
-      <h2>Online Statistical Analysis Tool</h2>
-      <p>QuickStats allows researchers, students and analysts to run statistical analyses directly in the browser.</p>
-      <ul>
-        <li>Descriptive statistics and publication-ready Table 1</li>
-        <li>Linear, logistic, Cox and mixed-effects regression</li>
-        <li>Forest plots, diagnostic plots and data visualisations</li>
-        <li>Export to PDF, Word or plain text</li>
-      </ul>
-
-      <h2>Frequently Asked Questions</h2>
-      <h3>What is WebR?</h3>
-      <p>WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers.</p>
-      <h3>Can I run R without installing it?</h3>
-      <p>Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software.</p>
-      <h3>Is my data uploaded?</h3>
-      <p>No. All analysis runs locally in your browser, so your data never leaves your computer.</p>
-      <h3>What statistical analyses can I run?</h3>
-      <p>QuickStats supports linear regression, logistic regression, Cox regression, mixed-effects models, descriptive statistics (Table 1), forest plots, diagnostic plots, and more.</p>
-      <h3>Is QuickStats free?</h3>
-      <p>Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub.</p>
-
-      <p>If you need a statistical analysis tool without installing R, QuickStats provides a simple way to run R directly in the browser using WebR.</p>
-
-      <h2>Guides to specific analyses</h2>
-      <ul>
-        <li><a href="/table-1-generator/">Free Table 1 generator</a> — summarise baseline characteristics by study group and copy your table to Word</li>
-        <li><a href="/logistic-regression-calculator/">Logistic regression calculator</a> — odds ratios, forest plot, ROC curve and AUC</li>
-        <li><a href="/cox-regression-calculator/">Cox regression and Kaplan-Meier curves</a> &middot; hazard ratios, numbers at risk and survival estimates</li>
-        <li><a href="/free-spss-alternative/">Free SPSS alternative</a> — opens .sav files directly in the browser</li>
-        <li><a href="/privacy/">Privacy</a> — how "your data never leaves your browser" is technically enforced</li>
-      </ul>
-
-      <noscript>
-        <p><strong>JavaScript is required to run this application.</strong> Please enable JavaScript and reload the page.</p>
-      </noscript>
-    </div>
-    <div style="height: 100vh; width: 100vw" id="root"></div>
-    <!-- Preloader AFTER #root so it paints on top in document order -->
-    <div class="app-preloader" id="preloader">
-      <h1>QuickStats</h1>
-      <p style="font-size:17px; max-width:480px; text-align:center; line-height:1.5; opacity:0.95;">Starting the analysis engine&hellip;<br>This tool runs R directly in your browser using WebR. The first load takes about 30&ndash;60 seconds while the analysis environment starts. After this, loading will be much faster.</p>
-      <div class="preloader-bar"><div class="preloader-bar-fill" id="pbar"></div></div>
-      <div class="preloader-pct" id="ppct">0%</div>
-      <div class="preloader-status" id="pstatus" role="status" aria-live="polite">Connecting...</div>
-      <p style="font-size:13px; margin-top:24px; opacity:0.55;">All analysis runs locally in your browser &mdash; your data never leaves your computer.</p>
-    </div>
-    <script>
-    (function() {
-      var bar = document.getElementById("pbar");
-      var pctEl = document.getElementById("ppct");
-      var statusEl = document.getElementById("pstatus");
-      var done = false;
-      var failed = false;
-      var startTime = Date.now();
-      var expectedMs = 45000;
-      var timeoutMs = 150000; /* give up after 2.5 minutes */
-
-      function showLoadFailure(msg) {
-        if (done || failed) return;
-        failed = true;
-        var pre = document.getElementById("preloader");
-        if (!pre) return;
-        pre.innerHTML =
-          '<h1>QuickStats could not start</h1>' +
-          '<p style="font-size:15px; max-width:480px; text-align:center; line-height:1.6;">' + msg + '</p>' +
-          '<p style="font-size:14px; max-width:480px; text-align:center; line-height:1.6; opacity:0.85;">' +
-          'QuickStats needs a modern browser with WebAssembly support ' +
-          '(Chrome 89+, Firefox 89+, Edge 89+, Safari 16.4+) and a working internet ' +
-          'connection for the first load.</p>' +
-          '<button onclick="location.reload()" style="margin-top:18px; padding:10px 24px; ' +
-          'font-size:15px; border:none; border-radius:6px; cursor:pointer; ' +
-          'background:white; color:#667eea; font-weight:600;">Try again</button>';
-      }
-
-      /* Browsers without WebAssembly can never load the app — say so immediately */
-      if (typeof WebAssembly !== "object") {
-        showLoadFailure("Your browser does not support WebAssembly, which QuickStats needs to run R locally.");
-        return;
-      }
-
-      var stages = [
-        { at: 0,  lbl: "Connecting..." },
-        { at: 5,  lbl: "Downloading R engine..." },
-        { at: 20, lbl: "Loading R libraries..." },
-        { at: 45, lbl: "Compiling WebAssembly..." },
-        { at: 65, lbl: "Starting R worker..." },
-        { at: 85, lbl: "Initializing Shiny app..." }
-      ];
-
-      function getStageLabel(pct) {
-        var lbl = stages[0].lbl;
-        for (var i = 0; i < stages.length; i++) {
-          if (pct >= stages[i].at) lbl = stages[i].lbl;
-        }
-        return lbl;
-      }
-
-      function tick() {
-        if (done || failed) return;
-        var elapsed = Date.now() - startTime;
-        if (elapsed > timeoutMs) {
-          showLoadFailure("The analysis engine did not finish loading. This can happen on a slow or interrupted connection, or if your browser ran out of memory.");
-          return;
-        }
-        var t = Math.min(elapsed / expectedMs, 1);
-        var pct = Math.round(99 * (1 - Math.pow(1 - t, 1.8)));
-        if (pct > 99) pct = 99;
-
-        if (bar) bar.style.width = pct + "%";
-        if (pctEl) pctEl.textContent = pct + "%";
-        if (statusEl) statusEl.textContent = getStageLabel(pct);
-
-        requestAnimationFrame(tick);
-      }
-
-      requestAnimationFrame(tick);
-
-      /* Detect when Shinylive finishes loading:
-         Shinylive removes .loading-wrapper from the DOM once the app iframe
-         is ready. We also check for an iframe with content as a fallback.
-         NOTE: #next_step is inside an iframe so getElementById cannot reach it. */
-      function dismissPreloader() {
-        if (done) return;
-        done = true;
-        if (bar) bar.style.width = "100%";
-        if (pctEl) pctEl.textContent = "100%";
-        if (statusEl) statusEl.textContent = "Ready!";
-        var seo = document.getElementById("seo-content");
-        if (seo) seo.classList.add("hidden");
-        var pre = document.getElementById("preloader");
-        if (pre) {
-          setTimeout(function() {
-            pre.classList.add("hidden");
-            setTimeout(function() { pre.remove(); var fb = document.getElementById("feedbackLink"); if (fb) fb.classList.add("visible"); var sl = document.getElementById("starLink"); if (sl) sl.classList.add("visible"); }, 600);
-          }, 400);
-        }
-      }
-
-      function checkShinyReady() {
-        if (done || failed) return;
-        var root = document.getElementById("root");
-        /* Method 1: loading-wrapper is gone (Shinylive removed it) */
-        var lw = root ? root.querySelector(".loading-wrapper") : null;
-        var viewer = root ? root.querySelector(".shinylive-viewer") : null;
-        if (viewer && !lw) {
-          dismissPreloader();
-          return;
-        }
-        /* Method 2: iframe exists and has loaded (src set or contentWindow) */
-        var iframe = root ? root.querySelector("iframe") : null;
-        if (iframe && iframe.contentWindow) {
-          try {
-            var iframeBody = iframe.contentDocument && iframe.contentDocument.body;
-            if (iframeBody && iframeBody.children.length > 0) {
-              dismissPreloader();
-              return;
-            }
-          } catch(e) { /* cross-origin — fall through */ }
-        }
-        setTimeout(checkShinyReady, 500);
-      }
-      setTimeout(checkShinyReady, 2000);
-    })();
-    </script>
-    <div class="feedback-link" id="feedbackLink">
-      <a href="https://github.com/jimbono4-cpu/quickstats/issues/new" target="_blank" rel="noopener">Feedback &amp; Bug Reports</a>
-    </div>
-    <div class="feedback-link" id="starLink" style="right:200px;">
-      <a href="https://github.com/jimbono4-cpu/quickstats" target="_blank" rel="noopener">&#11088; Star on GitHub</a>
-    </div>
-    <!-- Persistent footer below the app: internal links for users and crawlers -->
-    <footer style="border-top: 1px solid #e2e8f0; padding: 18px 24px; font-family: 'Segoe UI', Tahoma, sans-serif; font-size: 13px; color: #4a5568; background: #fff;">
-      <nav aria-label="Site pages" style="display: flex; flex-wrap: wrap; gap: 6px 16px;">
-        <a href="/table-1-generator/" style="color: #5a67d8; text-decoration: none;">Table 1 generator</a>
-        <a href="/logistic-regression-calculator/" style="color: #5a67d8; text-decoration: none;">Logistic regression calculator</a>
-        <a href="/cox-regression-calculator/" style="color: #5a67d8; text-decoration: none;">Cox regression &amp; survival</a>
-        <a href="/free-spss-alternative/" style="color: #5a67d8; text-decoration: none;">Free SPSS alternative</a>
-        <a href="/privacy/" style="color: #5a67d8; text-decoration: none;">Privacy</a>
-        <a href="https://github.com/jimbono4-cpu/quickstats" rel="noopener" style="color: #5a67d8; text-decoration: none;">Open source (MIT)</a>
-      </nav>
-    </footer>
-    <script data-goatcounter="https://jimbono4.goatcounter.com/count"
-            async src="https://gc.zgo.at/count.js"></script>
-  </body>
-</html>
+<section id="results" tabindex="-1" hidden>
+<div class="overview"><div class="bar"><span id="dataKind"></span><span id="timing"></span></div><div class="bar"><h1 id="title"></h1><button id="pin">Save model</button></div></div>
+<nav class="tabs" aria-label="Analysis results"><button data-view="table"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3 4h18v16H3z M3 9h18M3 14h18M10 9v11"/></svg>Results</button><button data-view="plot"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M4 4v16h16M8 15l4-5 3 2 5-7"/></svg>Plots</button><button data-view="checks"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Checks</button><button data-view="compare"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M4 5h6v14H4zM14 5h6v14h-6z"/></svg>Compare</button><button data-view="methodsView"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M5 3h10l4 4v14H5z M9 11h6m-6 4h4"/></svg>Methods</button></nav>
+<div id="panes">
+<div id="table">
+<div id="numbers"></div><div id="warning"></div>
+<div class="bar tools"><h2 id="gridTitle">Model estimates</h2><div class="actions"><button id="rall" class="primary">Download R code</button><button id="word"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Word</button><button id="csv">CSV</button><button id="copy">Copy</button></div></div>
+<div class="scroll" id="estimates"></div><p class="note" id="notes"></p>
+<div id="predictions" hidden><h3>Standardised predictions</h3><p class="note">Average model predictions across the observed covariates. Levels or quartiles define the interaction grid. Intervals use the delta method.</p><div class="scroll" id="predGrid"></div><button id="predCSV">Prediction CSV</button></div>
+</div>
+<div id="plot" hidden>
+<div class="bar tools"><select id="figurePick" aria-label="Plot"></select><div class="actions"><button data-save="svg"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>SVG</button><button data-save="pdf" title="Vector PDF rendered by ggplot2. Layout may differ from the instant preview.">ggplot2 PDF</button><button data-save="png">PNG</button></div></div>
+<div id="instant"><button id="zoomPlot" class="compact" aria-pressed="false">Enlarge plot</button><div class="scroll" id="forest"></div><p id="plotNote" class="note"></p></div>
+<div id="studio" hidden><select hidden id="variant" aria-label="Figure type"></select>
+<div class="bar"><div id="focusBox"><label for="focusVar">Predictor</label><select id="focusVar"></select></div><span class="tag">R · ggplot2</span></div>
+<span id="forestHint" hidden></span><div id="timePicker"><label for="horizon">Follow-up time</label><input type="number" id="horizon" min="0" step="any" placeholder="Automatic"><button id="applyTime">Update time</button></div>
+<p id="ggStatus" role="status"></p><div id="art" hidden><div class="scroll"><img id="ggImage" alt="ggplot2 figure"></div></div>
+<p id="figureHelp" class="small"></p><button class="link" id="draw">Redraw</button> · <button class="link" id="source">Plot script (.R)</button></div>
+<a href="./figures.html" target="_blank" rel="noreferrer">Figure guide ↗</a></div>
+<div id="checks" hidden><h2>Analysis population</h2><div id="popGrid" class="scroll"></div>
+<div id="vifPanel" hidden><div class="bar"><h2>Collinearity</h2><button id="vifCSV">VIF CSV</button></div><div id="vifGrid" class="scroll"></div><p class="small">VIF is shown for single-degree terms. For multi-level predictors, compare the adjusted GVIF. These checks use model-based correlations. Interpret interaction terms with care.</p></div>
+<div id="diagPanel"><div class="bar"><h2>Diagnostics</h2><button id="diag">Download SVG</button></div><div class="scroll" id="diagnostic"></div><p class="note" id="influence"></p></div>
+<div id="moreChecks"></div></div>
+<div id="compare" hidden><div class="bar"><h2>Model comparison</h2><button id="clearPin">Clear saved model</button></div>
+<p id="compareNote"></p><div class="actions"><button id="sameRows">Refit on common rows</button><button id="originalRows">Original samples</button><button id="compareCSV">Download CSV</button></div><div class="scroll" id="compareGrid"></div><p class="small" id="compareHelp"></p></div>
+<div id="methodsView" hidden><button data-click="rall" class="primary">Download R code</button><p class="small">Run QuickStats.R in RStudio to reproduce the current analysis, editable Word table and ggplot2 figures. Install Quarto for HTML. The synthetic trial is included. For your own data, select the original file. Review labels and group names before sharing.</p><div class="bar"><h2>Methods and reproducibility</h2><button id="rcode">Verification script (.R)</button></div>
+<p id="methods"></p><p id="missing"></p><p>Specify covariates using subject knowledge. Check independence, functional form, variance assumptions and influential observations. For logistic models, check separation and sparse groups. For Poisson models, check dispersion and comparable exposure times. Complete-case results may be biased when data are missing.</p><p>For survey weights, time-dependent covariates and more complex designs, use a dedicated R workflow.</p>
+<details><summary>Labels and units</summary><p class="small">Use concise terms, including units, for your manuscript. A continuous coefficient represents a one-unit increase. Edits apply immediately to the table and figures.</p><div id="labels"></div></details>
+<p class="foot">QuickStats · <a href="https://github.com/r-wasm/webr/tree/v0.4.2" rel="noreferrer" target="_blank">WebR 0.4.2</a> · <a href="https://cran.r-project.org/src/base/R-4/R-4.4.1.tar.gz">R source</a> · <a href="./webr/NOTICE.txt">Credits</a> · Check model assumptions and the exported values before publication. Files are processed on this device. Exports can include column names and category labels.</p>
+</div>
+</div></section></div></main>
+<section class="about" id="about" aria-labelledby="about-h"><div class="about-in">
+<h1 id="about-h">Run R in the Browser with QuickStats</h1>
+<p>QuickStats is a browser-based statistical analysis tool powered by WebR. Open a dataset and generate statistical summaries, plots and publication-ready tables without installing R.</p>
+<ul class="cols"><li>Run R directly in the browser</li><li>No R installation required</li><li>Statistical tables and plots in seconds</li><li>Your data never leaves your computer</li></ul>
+<h2>Online Statistical Analysis Tool</h2>
+<p>QuickStats allows researchers, students and analysts to run statistical analyses directly in the browser.</p>
+<ul class="cols"><li>Descriptive statistics and a publication-ready Table 1</li><li>Linear, logistic, Poisson, negative binomial and modified Poisson regression</li><li>Cox regression and Kaplan–Meier survival curves</li><li>Random-intercept mixed models for clustered continuous and binary outcomes</li><li>Multiple imputation for missing data</li><li>Forest plots, ROC curves, diagnostic plots and other ggplot2 figures</li><li>Export to Word, CSV, SVG, PNG and PDF</li><li>Downloadable R code that reproduces every table and figure</li><li>Opens CSV, Excel, Stata, SPSS, SAS and R data files</li></ul>
+<h2>Guides to specific analyses</h2>
+<ul class="guides"><li><a href="/table-1-generator/">Free Table 1 generator</a></li><li><a href="/logistic-regression-calculator/">Logistic regression calculator</a></li><li><a href="/cox-regression-calculator/">Cox regression and Kaplan-Meier curves</a></li><li><a href="/free-spss-alternative/">Free SPSS alternative</a></li><li><a href="/figures.html">Choosing a figure for each analysis</a></li><li><a href="/privacy/">Privacy</a></li></ul>
+<h2>Frequently Asked Questions</h2>
+<h3>What is WebR?</h3><p>WebR is a version of the R statistical programming language compiled to WebAssembly that runs directly in web browsers.</p><h3>Can I run R without installing it?</h3><p>Yes. QuickStats allows you to run R statistical analyses entirely in the browser without installing R or any software.</p><h3>Is my data uploaded to a server?</h3><p>No. All analysis runs locally in your browser using WebAssembly, so your data never leaves your computer.</p><h3>What statistical analyses can I run?</h3><p>QuickStats supports linear, logistic, Poisson, negative binomial and modified Poisson (risk ratio) regression, Cox regression and Kaplan–Meier survival curves, random-intercept linear and logistic mixed models, multiple imputation, descriptive statistics (Table 1), forest plots, ROC curves and diagnostic plots.</p><h3>Which data files can I open?</h3><p>CSV and other delimited text, Excel (.xlsx, .xls), Stata (.dta), SPSS (.sav, .zsav, .por), SAS (.sas7bdat, .xpt) and R data files (.rds, .rda), up to 50 MB.</p><h3>Can I reproduce the results in R?</h3><p>Yes. Every analysis can be downloaded as an R script that regenerates the estimates, the ggplot2 figures and the Word tables built with flextable and officer.</p><h3>Is QuickStats free?</h3><p>Yes. QuickStats is completely free with no sign-up required. It is an open-source tool available on GitHub.</p>
+<footer><span>QuickStats · free and open source</span><a href="https://github.com/jimbono4-cpu/quickstats">GitHub</a><a href="https://github.com/jimbono4-cpu/quickstats/issues/new">Report an issue</a><a href="/privacy/">Privacy</a><a href="/classic/">Previous version of QuickStats</a></footer>
+</div></section>
+<div id="feedback" role="status"></div>
+<dialog id="dataDialog"><div class="bar"><h2>Data</h2><button data-dismiss>Close</button></div>
+<div class="actions"><button id="openLocal" class="primary">Open data file</button><button id="sample">Trial example</button><button id="cars">Cars</button><label class="upload">Restore settings<input id="restore" type="file" accept=".json"></label></div>
+<div id="imports">
+<p class="small">Excel · CSV and delimited text · Stata · SPSS · SAS · R data files <span> &nbsp; / &nbsp; Up to 50 MB</span></p>
+<p role="status" id="fileStatus"></p>
+<div hidden id="trustR"><strong id="trustName"></strong><p>Only open R files from a trusted source. Reading a saved R object can run code.</p><button id="trustYes">I trust this file · Open</button> <button id="trustNo">Cancel</button></div>
+<div hidden id="chooseData"><label id="choiceLabel" for="sheet">Choose data</label><select id="sheet"></select><button class="primary" id="loadSheet">Load selection</button> <button id="cancelSheet">Cancel</button></div>
+<details><summary>File formats and limits</summary><p>CSV, TSV, TAB, PSV, TXT and DAT with comma, tab, semicolon or pipe separators in UTF-8. Excel XLSX and XLS, Stata DTA, SPSS SAV, ZSAV and POR, SAS SAS7BDAT and XPT, RDS, RDA and RData containing data frames. Use one header row with unique names, 2–250 columns, 3–50,000 rows and up to 3 million cells. Encrypted files and nested columns are unsupported.</p></details></div>
+<details open><summary>Preview data</summary><div class="scroll" id="preview"></div><a href="./trial.csv" download id="trialLink">Download trial CSV</a></details>
+<details><summary>Variables and missing data</summary><input id="dictSearch" type="search" aria-label="Filter fields" placeholder="Find a field"><p class="small" id="sourceNote"></p><div id="dictionary" class="scroll"></div></details>
+</dialog>
+<dialog id="downloads"><div class="bar"><h2>Download results</h2><button data-dismiss>Close</button></div><p id="downloadName"></p>
+<button id="bundle" class="primary"><svg class="ico" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download complete ZIP</button>
+<div class="dl"><h3>Table</h3><button data-click="word">Word</button><button data-click="csv">CSV</button></div>
+<div class="dl"><h3>Plot</h3><select id="downloadPlot" aria-label="Plot to download"></select><button data-save="svg">SVG</button><button data-save="pdf" title="Vector PDF rendered by ggplot2. Layout may differ from the instant preview.">ggplot2 PDF</button><button data-save="png">PNG</button></div>
+<div class="dl"><h3>Report</h3><button data-report="word">Word</button><button data-report="html">Print / PDF</button><button data-report="text">Text</button></div>
+<div class="dl"><h3>Reproduce</h3><button data-click="rall">Download R code</button><button data-click="rcode">Verify only</button><button id="saveConfig">Settings</button></div>
+<p class="small">The ZIP includes the table, main and rendered plots, methods and R code. Review individual points and category labels before sharing.</p>
+<div role="status" id="downloadStatus"></div></dialog>
+<script defer src="papaparse.min.js"></script><script defer src="jszip.min.js"></script><script defer src="trial.js"></script><script defer src="advanced.js"></script><script defer src="impute.js"></script><script defer src="survival.js"></script><script defer src="ggmodels.js"></script><script defer src="graphics.js"></script><script defer src="model.js"></script><script defer src="publish.js"></script><script defer src="importR.js"></script><script defer src="imports.js"></script><script defer src="companionFit.js"></script><script defer src="companionMI.js"></script><script defer src="companionSurv.js"></script><script defer src="companions.js"></script><script defer src="studio.js"></script><script defer src="binaryMixed.js"></script><script defer src="report.js"></script><script defer src="reproduce.js"></script><script defer src="workspace.js"></script><script defer src="ui.js"></script><script defer src="site.js"></script><script data-goatcounter="https://jimbono4.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script></body></html>

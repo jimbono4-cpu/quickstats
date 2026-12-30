@@ -1,0 +1,17 @@
+/* QuickStats site chrome: lets the page scroll past the full-height app to the guide content. */
+body{height:auto;overflow:visible;grid-template-rows:auto calc(100vh - var(--qs-hdr,73px)) auto;grid-template-rows:auto calc(100dvh - var(--qs-hdr,73px)) auto}
+@media(max-width:610px){main.layout{height:calc(100vh - var(--qs-hdr,112px));height:calc(100dvh - var(--qs-hdr,112px));overflow:auto}}
+.about{background:#fff;border-top:1px solid #dfe6e9;padding:44px clamp(16px,2.6vw,44px) 28px;color:#1f2d3a;line-height:1.6}
+.about-in{width:min(100%,1080px);margin:auto}
+.about h1{font-size:clamp(1.55rem,2.6vw,2.1rem);line-height:1.2;margin:0 0 12px;letter-spacing:-.01em}
+.about h2{font-size:1.25rem;margin:34px 0 10px}
+.about h3{font-size:1rem;margin:18px 0 4px}
+.about p{margin:0 0 10px;max-width:72ch}
+.about ul{margin:0 0 10px;padding-left:20px}
+.about li{margin:3px 0}
+.about a{color:#0a6b5e;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.about .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 36px}
+.about .guides{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.about .guides a{display:block;padding:12px 14px;border:1px solid #dfe6e9;border-radius:10px;text-decoration:none;background:#f6fbfa}
+.about .guides a:hover{border-color:#0a6b5e}
+.about footer{margin-top:34px;padding-top:16px;border-top:1px solid #dfe6e9;font-size:.9rem;color:#52616f;display:flex;flex-wrap:wrap;gap:6px 18px}

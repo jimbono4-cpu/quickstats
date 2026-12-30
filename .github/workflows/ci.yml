@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  # Fast, blocking: app.R must parse, and docs/app.json (the deployed bundle)
+  # Fast, blocking: app.R must parse, and docs/classic/app.json (the deployed bundle)
   # must contain exactly the same app.R — catching the classic failure mode of
   # editing the source and forgetting to re-export.
   check-export:
@@ -28,18 +28,18 @@ jobs:
                             file.info("shinylive-app/app.R")$size, useBytes = TRUE)
             src <- gsub("\r\n", "\n", src, fixed = TRUE)
             emb <- NULL
-            for (e in jsonlite::fromJSON("docs/app.json", simplifyDataFrame = FALSE)) {
+            for (e in jsonlite::fromJSON("docs/classic/app.json", simplifyDataFrame = FALSE)) {
               if (e$name == "app.R") emb <- e$content
             }
-            if (is.null(emb)) stop("no app.R entry in docs/app.json")
+            if (is.null(emb)) stop("no app.R entry in docs/classic/app.json")
             if (!identical(trimws(emb), trimws(src))) {
-              stop("docs/app.json is OUT OF SYNC with shinylive-app/app.R - re-export before pushing")
+              stop("docs/classic/app.json is OUT OF SYNC with shinylive-app/app.R - re-export before pushing")
             }
             cat("app.json is in sync with app.R\n")
           '
       - name: Verify bundled WebR dependencies
         run: |
-          awk -F '\t' 'NR > 1 {print $3 "  docs/shinylive/webr/packages/" $1 "/" $1 "_" $2 ".tgz"}' \
+          awk -F '\t' 'NR > 1 {print $3 "  docs/classic/shinylive/webr/packages/" $1 "/" $1 "_" $2 ".tgz"}' \
             tests/webr-added-dependencies.tsv | sha256sum --check
 
   # Statistical ground-truth validation. Blocking: the script loads the real
