@@ -10,8 +10,8 @@ cells <- do.call(rbind,lapply(seq_along(km_parts),function(i) {
  c(group_labels[i],v[1:2],if(v[3]<0) "Not reached" else fmt(v[3]),v[4:8])
 }))`.replace('cells <-','group_labels <- '+vec(rows.map(x=>x[0]))+'\ncells <-')
  else if(m.family==='table1')body=`
-summarise_group <- function(g) {
-  vars <- z[tbl_group==g,names(z)!="y",drop=FALSE]
+summarise_group <- function(g,keep=tbl_group==g) {
+  vars <- z[keep,names(z)!="y",drop=FALSE]
   unlist(lapply(names(vars),function(nm) {
     x <- vars[[nm]]
     n <- sum(!is.na(x))
@@ -24,7 +24,11 @@ summarise_group <- function(g) {
     c(stat,if(anyNA(z[[nm]]))as.character(sum(is.na(x))))
   }),use.names=FALSE)
 }
-cells <- cbind(${vec(rows.map(x=>x[0]))},do.call(cbind,lapply(levels(tbl_group),summarise_group)))`
+${m.t1?.tests?`tbl_rows <- vapply(tbl_vars,function(x) (if(is.factor(x)) nlevels(x) else 1L)+anyNA(x),numeric(1))
+tbl_first <- function(v) unlist(lapply(seq_along(tbl_rows),function(i) c(v[i],rep("",tbl_rows[i]-1))),use.names=FALSE)
+tbl_p <- ifelse(tbl_tests[,2]<0,"—",ifelse(tbl_tests[,2]<.001,"<0.001",sprintf("%.3f",tbl_tests[,2])))
+tbl_test <- c("—","Chi-squared","Fisher exact","Wilcoxon rank-sum","Kruskal–Wallis","Fisher exact (simulated)")[tbl_tests[,1]+1]
+`:''}cells <- cbind(${vec(rows.map(x=>x[0]))},${m.t1?.all?'summarise_group(NULL,rep(TRUE,nrow(z))),':''}do.call(cbind,lapply(levels(tbl_group),summarise_group))${m.t1?.tests?',tbl_first(tbl_p),tbl_first(tbl_test)':''})`
  else {
  const f=m.family,cox=f==='cox',mi=f==='impute',glmm=f==='glmm'
  const fit=cox?'matrix(actual[-(1:6)],ncol=10,byrow=TRUE)':mi?'matrix(actual,ncol=8,byrow=TRUE)':glmm?'matrix(actual[-(1:4)],ncol=6,byrow=TRUE)[-1,,drop=FALSE]':'as.matrix(qs_a$rows)'+(m.ratio?'[-1,,drop=FALSE]':'')

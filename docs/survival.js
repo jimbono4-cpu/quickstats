@@ -1,11 +1,13 @@
 'use strict'
 // All return vectors begin with n. Table 1: n,G,V; then per group N,
-// then per variable [level count, missing, counts or five-number summary].
+// then per variable [level count, missing, counts or five-number summary];
+// then, if requested with 2+ groups, the same block for all rows and
+// per variable [test code, p] where p = -1 means unavailable.
 // KM: n,G,last observation, 5 risk ticks; per group N,events,median,
 // 5 at-risk counts, number of steps, then [time,S,lower,upper,censored].
 // Cox: n, events, k, AIC, concordance, global PH p; k rows of 10 values.
 // Negative one encodes unavailable nonnegative KM statistics only.
-function extraR(kind){
+function extraR(kind,options={}){
  const timeChecks=`
 if(anyNA(z) || !all(is.finite(z$y)) || any(z$y < 0) || max(z$y)<=0 ||
    !all(z$status %in% c(0,1))) stop("Use complete non-negative follow-up times, at least one positive time and a binary event indicator.")
@@ -15,16 +17,37 @@ if(anyNA(z) || !all(is.finite(z$y)) || any(z$y < 0) || max(z$y)<=0 ||
 if(anyNA(z$y) || ncol(z)<2) stop("Choose one or more characteristics. Exclude rows with a missing group.")
 tbl_group <- if(is.factor(z$y)) z$y else factor(rep(1,nrow(z)))
 if(nlevels(tbl_group)>6 || any(table(tbl_group)==0)) stop("Use one to six non-empty groups.")
-tbl_parts <- lapply(levels(tbl_group),function(g) {
- d <- z[tbl_group==g, names(z)!="y",drop=FALSE]
+tbl_sum <- function(d) {
  c(nrow(d),unlist(lapply(d,function(x) {
    miss <- sum(is.na(x))
    if(is.factor(x)) return(c(nlevels(x),miss,as.numeric(table(x))))
    if(any(!is.finite(x[!is.na(x)]))) stop("Check non-finite observations.")
    c(0,miss,if(miss==length(x)) rep(0,5) else as.numeric(quantile(x,na.rm=TRUE,type=7)))
  })))
-})
-extra_values <- as.numeric(c(nrow(z),length(tbl_parts),ncol(z)-1,unlist(tbl_parts)))
+}
+tbl_vars <- z[names(z)!="y"]
+tbl_parts <- lapply(levels(tbl_group),function(g) tbl_sum(tbl_vars[tbl_group==g,,drop=FALSE]))
+# Optional overall column and unadjusted comparison tests (two or more groups only).
+tbl_overall <- ${options.overall?'if(nlevels(tbl_group)>1) tbl_sum(tbl_vars) else numeric()':'numeric()'}
+tbl_tests <- ${options.tests?`if(nlevels(tbl_group)>1) t(vapply(tbl_vars,function(x) {
+ ok <- !is.na(x); g <- droplevels(tbl_group[ok]); x <- x[ok]
+ if(nlevels(g)<2) return(c(0,-1))
+ if(is.factor(x)) {
+  tb <- table(droplevels(x),g)
+  if(nrow(tb)<2) return(c(0,-1))
+  ex <- suppressWarnings(stats::chisq.test(tb)$expected)
+  if(all(ex>=5)) return(c(1,suppressWarnings(stats::chisq.test(tb)$p.value)))
+  p <- tryCatch(stats::fisher.test(tb)$p.value,error=function(e) NA_real_)
+  if(!is.na(p)) return(c(2,p))
+  set.seed(20261230)
+  c(5,stats::fisher.test(tb,simulate.p.value=TRUE,B=10000)$p.value)
+ } else {
+  if(length(unique(x))<2) return(c(0,-1))
+  if(nlevels(g)==2) c(3,suppressWarnings(stats::wilcox.test(x~g)$p.value)) else c(4,stats::kruskal.test(x~g)$p.value)
+ }
+},numeric(2))) else matrix(numeric(),0,2)`:'matrix(numeric(),0,2)'}
+tbl_tests[!is.finite(tbl_tests)] <- -1
+extra_values <- as.numeric(c(nrow(z),length(tbl_parts),ncol(z)-1,unlist(tbl_parts),tbl_overall,as.numeric(t(tbl_tests))))
 extra_values`,
  km:timeChecks+`
 km_group <- if("x1" %in% names(z)) z$x1 else factor(rep(1,nrow(z)))
@@ -71,7 +94,7 @@ function extraOutput(kind,values,meta){
  const fmt=x=>x===0?'0':Math.abs(x)<.01||Math.abs(x)>=1e5?x.toExponential(2):String(+x.toFixed(2))
  const safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
  const pal=['#00635c','#a44309','#3c57a1','#882569','#476700','#675345']
- let marks='',height=0,grid,notes
+ let marks='',height=0,grid,notes,t1
  const text=(x,y,s,anchor='start',size=17,bold=false)=>{marks+='<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" font-size="'+size+'" font-weight="'+(bold?700:400)+'">'+safe(s)+'</text>'}
  const line=(x,y,u,w,col='#304553',weight=1)=>{marks+='<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+w+'" stroke="'+col+'" stroke-width="'+weight+'"/>'}
  const wrap=(s,max)=>String(s).match(new RegExp('.{1,'+max+'}(?:\\s+|$)|.{1,'+max+'}','gu'))||['']
@@ -117,20 +140,28 @@ function extraOutput(kind,values,meta){
    const N=get();totals.push(N)
    parts.push(meta.xs.map(c=>{const k=get(),miss=get();return {k,miss,avail:N-miss,stats:take(k||5)}}))
   }
-  grid=[['Characteristic',...groups.map((g,i)=>g+' (N = '+totals[i]+')')]]
+  const o=meta.options||{},multi=ng>1
+  let all=null,allN=0,tests=null
+  if(o.overall&&multi){allN=get();all=meta.xs.map(()=>{const k=get(),miss=get();return {k,miss,avail:allN-miss,stats:take(k||5)}})}
+  if(o.tests&&multi)tests=meta.xs.map(()=>{const code=get(),p=get();return {code,p}})
+  t1={all:!!all,tests:!!tests}
+  const testNames=['—','Chi-squared','Fisher exact','Wilcoxon rank-sum','Kruskal–Wallis','Fisher exact (simulated)']
+  const pText=p=>p<0?'—':p<.001?'<0.001':p.toFixed(3)
+  const tail=(j,first)=>tests?[first?pText(tests[j].p):'',first?testNames[tests[j].code]||'—':'']:[]
+  grid=[['Characteristic',...all?['Overall (N = '+allN+')']:[],...groups.map((g,i)=>g+' (N = '+totals[i]+')'),...tests?['p-value','Test']:[]]]
   let y=top
   meta.xs.forEach((c,j)=>{
-   const cols=parts.map(a=>a[j]),k=cols[0].k,lev=levels(c)
+   const cols=parts.map(a=>a[j]),k=cols[0].k,lev=levels(c),cells=all?[all[j],...cols]:cols
    if(k&&lev.length!==k)throw Error('Missing category labels.')
    line(18,y-14,1032,y-14,'#b8c7ca')
    y+=label(18,y+9,c.label+(k?' · n (%)':' · median (Q1, Q3)'),86,18,true)+39
-   if(!k)grid.push([c.label+' · median (Q1, Q3)',...cols.map(a=>a.avail?fmt(a.stats[2])+' ('+fmt(a.stats[1])+', '+fmt(a.stats[3])+')':'—')])
+   if(!k)grid.push([c.label+' · median (Q1, Q3)',...cells.map(a=>a.avail?fmt(a.stats[2])+' ('+fmt(a.stats[1])+', '+fmt(a.stats[3])+')':'—'),...tail(j,true)])
    const available=cols.filter(a=>a.avail)
    const min=k?0:Math.min(...available.map(a=>a.stats[0])),max=k?100:Math.max(...available.map(a=>a.stats[4]))
    const X=v=>max===min?645:295+685*(v-min)/(max-min)
    for(let h=0;h<(k||1);h++){
     if(k){
-     grid.push([c.label+': '+lev[h],...cols.map(a=>a.avail?a.stats[h]+' ('+(100*a.stats[h]/a.avail).toFixed(1)+'%)':'—')])
+     grid.push([c.label+': '+lev[h],...cells.map(a=>a.avail?a.stats[h]+' ('+(100*a.stats[h]/a.avail).toFixed(1)+'%)':'—'),...tail(j,h===0)])
      y+=label(18,y+4,lev[h],88,16,true)+26
     }
     cols.forEach((a,g)=>{
@@ -147,16 +178,16 @@ function extraOutput(kind,values,meta){
     })
    }
    if(!k&&available.length){for(const a of max===min?[0]:[0,.25,.5,.75,1]){const z=min+(max-min)*a;text(X(z),y+2,fmt(z),'middle',15)}y+=24}
-   if(cols.some(a=>a.miss))grid.push([c.label+' · missing, n',...cols.map(a=>String(a.miss))])
+   if(cols.some(a=>a.miss))grid.push([c.label+' · missing, n',...cells.map(a=>String(a.miss)),...tail(j,false)])
    y+=13
   })
-  notes='Continuous variables show median (Q1, Q3). In the figure, thin lines span the minimum to maximum, thick lines span the quartiles and a vertical mark shows the median. Categorical variables show counts and percentages among non-missing observations within each group. Missing counts are shown when present. No baseline significance tests.'
+  notes='Continuous variables show median (Q1, Q3). In the figure, thin lines span the minimum to maximum, thick lines span the quartiles and a vertical mark shows the median. Categorical variables show counts and percentages among non-missing observations within each group. Missing counts are shown when present.'+(tests?' p-values are unadjusted two-sided tests of any difference between groups among observed values: Wilcoxon rank-sum (two groups) or Kruskal–Wallis for continuous variables; chi-squared (continuity-corrected for 2 × 2 tables) for categorical variables, or Fisher’s exact test where any expected count is below 5. No adjustment for multiple comparisons. Baseline significance tests are not recommended for randomised trials (CONSORT).':' No baseline significance tests.')
   y+=label(18,y,'Continuous: minimum–maximum, interquartile range and median. Categorical: percentage among observed values.',110,15)
   height=y+25
  }else throw Error('Unexpected summary.')
  if(pos!==v.length)throw Error('Unexpected result length.')
  const svg='<svg xmlns="http://www.w3.org/2000/svg" role="img" width="1060" height="'+height+'" viewBox="0 0 1060 '+height+'" font-family="Arial, Helvetica, sans-serif" fill="#142c38"><rect width="100%" height="100%" fill="white"/>'+marks+'</svg>'
- return {grid,svg,notes}
+ return {grid,svg,notes,t1}
 }
 
 // Optional ggplot2 output. Append immediately after extraR(kind) in the same scope.

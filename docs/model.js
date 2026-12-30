@@ -109,7 +109,7 @@ function prepare(dataset,y,xs,family,event,options={}){
 }
 function fitCode(m,density=false){
  const f=m.family
- return 'qs_value <- {\n'+(f==='glmm'?binaryMixedR(m.options):m.special||f==='cox'?extraR(f):f==='impute'?imputeR(m.options,density):advancedR(f,m.options))+'\n}\nqs_value'
+ return 'qs_value <- {\n'+(f==='glmm'?binaryMixedR(m.options):m.special||f==='cox'?extraR(f,m.options):f==='impute'?imputeR(m.options,density):advancedR(f,m.options))+'\n}\nqs_value'
 }
 function nativeCode(m,after=''){
  return ['local({','z <- as.data.frame(matrix(readBin("qs.bin","double",n='+m.values.length+',size=8,endian="little"),nrow='+m.n+'))',

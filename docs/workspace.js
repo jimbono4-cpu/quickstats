@@ -56,7 +56,7 @@ function saveGrid(name,grid){
 }
 function settingsFor(m){
  const o=m.options
- return {version:1,family:m.family,outcome:m.y?.name,event:m.event,variables:m.xs.map(c=>({name:c.name,type:c.type,ref:c.type==='categorical'?c.ref:undefined})),se:o.se,cluster:o.cluster?.name,status:o.status?.name,exposure:o.exposure?.name,unit:o.unit,vif:o.vif,crude:o.crude,interaction:o.interaction,draws:o.m,seed:o.seed,filter:o.rule?.field.name,levels:o.rule?.levels,group:o.groupBy?.name}
+ return {version:1,family:m.family,outcome:m.y?.name,event:m.event,variables:m.xs.map(c=>({name:c.name,type:c.type,ref:c.type==='categorical'?c.ref:undefined})),se:o.se,cluster:o.cluster?.name,status:o.status?.name,exposure:o.exposure?.name,unit:o.unit,vif:o.vif,crude:o.crude,interaction:o.interaction,draws:o.m,seed:o.seed,filter:o.rule?.field.name,levels:o.rule?.levels,group:o.groupBy?.name,tests:o.tests||undefined,overall:o.overall||undefined}
 }
 function restoreSettings(spec){
  const col=name=>dataset.cols.find(c=>c.name===name)
@@ -81,6 +81,7 @@ function restoreSettings(spec){
  $('draws').value=spec.draws??20;$('seed').value=spec.seed??1234
  $('unit').value=spec.unit||'';$('unitBox').hidden=!spec.exposure
  for(const key of ['vif','crude','interaction'])$(key).checked=!!spec[key]
+ if($('t1p'))$('t1p').checked=!!spec.tests;if($('t1all'))$('t1all').checked=!!spec.overall
  filterLevels()
  for(const b of $('levels').querySelectorAll('input'))b.checked=spec.levels.includes(b.value)
  countEligible()

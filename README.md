@@ -18,7 +18,7 @@
 
 | Analysis | Effect measure | R function |
 | --- | --- | --- |
-| Table 1 · participant characteristics (up to six groups) | Summaries with missingness | base R |
+| Table 1 · participant characteristics (up to six groups), with optional overall column and p-values | Summaries with missingness | `stats::wilcox.test()`, `kruskal.test()`, `chisq.test()`, `fisher.test()` |
 | Linear regression | Mean difference | `stats::lm()` |
 | Logistic regression, with ROC curve and AUC | Odds ratio | `stats::glm()` |
 | Modified Poisson regression | Risk ratio | `stats::glm()` with robust SE |

@@ -63,6 +63,8 @@ function chooseFamily(auto=true){
  $('statusBox').hidden=!surv;$('miBox').hidden=!mi
  $('offsetBox').hidden=!['poisson','negbin'].includes(f);$('exposure').value='';$('unit').value='';$('unitBox').hidden=true
  $('vifBox').hidden=mi||surv||tab||f==='glmm';$('vif').checked=false
+ for(const id of ['t1pBox','t1allBox'])if($(id))$(id).hidden=!tab
+ if(!tab)for(const id of ['t1p','t1all'])if($(id))$(id).checked=false
  $('advanced').hidden=mi||surv||tab||f==='glmm';$('settings').hidden=$('advanced').hidden||f==='mixed'
  $('se').options[0].disabled=f==='risk';$('se').value=f==='risk'?'robust':'standard'
  $('interaction').checked=$('crude').checked=false
@@ -222,7 +224,7 @@ async function fit(scroll){
   const y=dataset.cols[$('outcome').value]
   const f=$('family').value
   if(f==='impute')assertFit(+$('draws').value<=100&&$('seed').value!=='','Choose up to 100 imputations and a seed.')
-  const data=prepare(dataset,y,[...selected],f,$('event').value,{rule:ruleSelection(),groupBy:field('sampleGroup'),exposure:$('offsetBox').hidden?undefined:field('exposure'),unit:$('unit').value.trim(),vif:!$('vifBox').hidden&&$('vif').checked,status:$('statusBox').hidden?undefined:field('status'),cluster:$('clusterBox').hidden?undefined:field('cluster'),se:$('se').value,interaction:$('interaction').checked,crude:$('crude').checked,m:+$('draws').value,seed:+$('seed').value})
+  const data=prepare(dataset,y,[...selected],f,$('event').value,{rule:ruleSelection(),groupBy:field('sampleGroup'),exposure:$('offsetBox').hidden?undefined:field('exposure'),unit:$('unit').value.trim(),tests:f==='table1'&&!!$('t1p')?.checked,overall:f==='table1'&&!!$('t1all')?.checked,vif:!$('vifBox').hidden&&$('vif').checked,status:$('statusBox').hidden?undefined:field('status'),cluster:$('clusterBox').hidden?undefined:field('cluster'),se:$('se').value,interaction:$('interaction').checked,crude:$('crude').checked,m:+$('draws').value,seed:+$('seed').value})
   set('pairCount',data.n+' rows · '+data.excluded+' excluded · '+data.xs.length+' selected variables')
   stage('Preparing R…','Edit your selections while R starts. No data is sent to a server.')
   $('run').disabled=true;set('run','Waiting for R…')
